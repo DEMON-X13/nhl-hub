@@ -8409,9 +8409,15 @@ async function suggestRecord() {
      levels on them are held once the job runs it (and the record's check holds those days to their own rule meanwhile) */
   const olderJob = JSON.stringify(L.tiers) === JSON.stringify(SG.TIERS_V30);
   if (olderJob) console.log(`  the ledger is an older job's (its header the v30 rule's): ${lined.join(', ') || 'no day'} taken by that rule, held by the record's check alone`);
+  /* a set taken earlier: before this publish, or the last commit's own entry kept as it was (the simulation replays the real state at
+     the very minute it was published, so a set the real run took then is the last commit's and was taken at that minute; 28 November
+     2026 held eleven runs back on this) */
+  const keptFromPrev = (day, e) => !!(e && prev && prev.days && prev.days[day] && prev.days[day].taken === e.taken
+    && JSON.stringify([prev.days[day].games, prev.days[day].tiers]) === JSON.stringify([e.games, e.tiers]));
+  const takenEarlier = (day, e) => !!e && (Date.parse(e.taken) < PUB || keptFromPrev(day, e));
   for (const day of lined) {
     const want = SG.setOf(w, day), e = L.days[day];
-    if (!want.games.length) { chk(!e || e.taken !== S.published, `${day}: no game to come with a fresh line in the page, no entry taken at this publish (a set taken earlier stands, as tools/suggest.js keeps it: 24 November 2026 held five runs back on this)`); continue; }
+    if (!want.games.length) { chk(!e || e.taken !== S.published || keptFromPrev(day, e), `${day}: no game to come with a fresh line in the page, no entry taken at this publish (a set taken earlier stands, as tools/suggest.js keeps it: 24 November 2026 held five runs back on this)`); continue; }
     if (olderJob) { chk(!!e && e.lock === new Date(first[day]).toISOString() && SG.ruleOfEntry(e) !== 'new', `${day}: taken by the older job, to lock at its first puck drop (${e ? e.lock : 'no entry'})`); continue; }
     chk(!!e && e.lock === new Date(first[day]).toISOString() && JSON.stringify([e.games, e.tiers]) === JSON.stringify([want.games, want.tiers]),
       `${day}: taken, to lock at its first puck drop ${new Date(first[day]).toISOString()}, the page's own levels at the publish (${e ? e.lock : 'no entry'})`);
@@ -8426,7 +8432,7 @@ async function suggestRecord() {
   }
   /* an entry still to lock is a day with a line read at the publish (held above), or one with none read now whose set an earlier run took */
   for (const [day, e] of Object.entries(L.days)) if (Date.parse(e.lock) > PUB && !lined.includes(day))
-    chk(first[day] > PUB && Date.parse(e.taken) < PUB && !S.games.some(g => g.date === day && g.line && g.line.at && Math.floor(Date.parse(g.line.at) / 60000) === pubMin), `${day}: an entry still to lock with no line read at the publish was taken by an earlier run (${e.taken})`);
+    chk(first[day] > PUB && takenEarlier(day, e) && !S.games.some(g => g.date === day && g.line && g.line.at && Math.floor(Date.parse(g.line.at) / 60000) === pubMin), `${day}: an entry still to lock with no line read at the publish was taken by an earlier run (${e.taken})`);
   /* the record row, worked out here from the state */
   const R = S.suggest, rec = d.getElementById('pbRec');
   if (!R) chk(!!rec && rec.hidden && !rec.innerHTML, 'no record in the state: no record row');

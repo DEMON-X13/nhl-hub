@@ -610,7 +610,7 @@ function partB() {
   /* the page over a state whose injury report is a day old */
   const old = readJSON(STB); if (old.players && old.players.injuries) old.players.injuries.pulled = minute(Date.parse(old.published) - 20 * 3600000);
   const STALE = path.join(SCRATCH, 'B-stale.json'); fs.writeFileSync(STALE, JSON.stringify(old));
-  smokeLater({ NHL_STATE: STALE, NHL_DATA: B, NHL_PREV_STATE: 'none' }, 'smoke.js, stale injury report', sm2 => chk(sm2.status === 0, 'the page says the injury report is stale: ' + sm2.out.trim().split('\n').filter(l => /checks|FAIL/.test(l)).slice(0, 4).join(' | ')));
+  smokeLater({ NHL_STATE: STALE, NHL_DATA: B, NHL_PREV_STATE: 'none', NHL_PREV_SUGGEST: fs.existsSync(path.join(REAL_DATA, 'suggest_ledger.json')) ? path.join(REAL_DATA, 'suggest_ledger.json') : 'none' }, 'smoke.js, stale injury report', sm2 => chk(sm2.status === 0, 'the page says the injury report is stale: ' + sm2.out.trim().split('\n').filter(l => /checks|FAIL/.test(l)).slice(0, 4).join(' | ')));
   /* DailyFaceoff: silent, then a shape it cannot read, then dates or names it misreads, on a day with games */
   if (D) {
     const B2 = mkdir('B-dfo'); for (const f of ['starters.json']) fs.copyFileSync(path.join(B, f), path.join(B2, f));

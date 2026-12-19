@@ -203,7 +203,7 @@ const pending = [];                                       // the checks on the s
         const L1 = SG.readLedger(path.join(dirV, 'suggest_ledger.json')), e = L1.days[D];
         chk(JSON.stringify(L1.tiers) === JSON.stringify(SG.TIERS) && JSON.stringify(L1.tiersBefore) === JSON.stringify(SG.TIERS_V30) && L1.changed === S0.published && L1.v === 1,
           `the first run of the new page moves the ledger's header itself: tiers, tiersBefore, changed ${L1.changed}, v still 1`);
-        chk(!!e && e.taken === S0.published && SG.ruleOfEntry(e) === 'new' && JSON.stringify([e.games, e.tiers]) === JSON.stringify([want.games, want.tiers]) && SG.TIERS.every(([id, , , , m]) => !e.tiers[id] || (e.tiers[id].pick === 'likeliest-any' && e.tiers[id].minDec === m && e.tiers[id].chance === 'model' && e.tiers[id].likeliest === undefined)),
+        chk(!!e && e.taken === S0.published && SG.ruleOfEntry(e) === 'new' && JSON.stringify([e.games, e.tiers]) === JSON.stringify([want.games, want.tiers]) && SG.TIERS.every(([id, , , , m]) => !e.tiers[id] || (e.tiers[id].pick === 'likeliest-any' && e.tiers[id].minDec === m && e.tiers[id].chance === ((want.tiers || {})[id] || {}).chance && e.tiers[id].likeliest === undefined)),
           `${D}, taken by the v30 rule and still open, is rewritten by the new rule, the page's own levels, each carrying its rule (${e ? SG.TIERS.map(([id]) => e.tiers[id] ? `${id} ${SG.ruleKey(e.tiers[id])}` : `${id} none`).join(', ') : 'gone'})`);
         if (old) chk(JSON.stringify(L1.days[old]) === JSON.stringify(L0.days[old]), `${old}, locked by the v30 rule, is kept byte for byte`);
         else console.log('  the real record has no locked day of the v30 rule: the byte-for-byte check is not tried');

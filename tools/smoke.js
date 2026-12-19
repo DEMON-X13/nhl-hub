@@ -772,7 +772,8 @@ function sLevel(legs, minDec, chance) {
    stake), ties to the lower id, filling the list to 50 (10 or more once 40 player lines qualify; more player lines where fewer game bets do) */
 const sEv = L => L.p * L.dec - 1;
 const sIdCmp = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-const sLikely = (a, b) => (b.p - a.p) || (b.fair - a.fair) || sIdCmp(a, b);
+const sRk = L => S_CHANCE === 'fair' ? L.fair : L.p, sRk2 = L => S_CHANCE === 'fair' ? L.p : L.fair;      // the ranking chance and the other (nhl v36: the fair chance)
+const sLikely = (a, b) => (sRk(b) - sRk(a)) || (sRk2(b) - sRk2(a)) || sIdCmp(a, b);
 function sTop(pool) {
   const per = new Map();
   for (const L of pool.legs) if (L.prop) { if (!per.has(L.stat)) per.set(L.stat, []); per.get(L.stat).push(L); }
@@ -8345,7 +8346,7 @@ async function sPlantedPools() {
   try {
     let t0 = Date.parse('2026-11-13T00:00:00Z');
     const amOf = dec => dec >= 2 ? Math.round((dec - 1) * 100) : -Math.round(100 / (dec - 1));
-    const L = (game, p, fair, dec, side) => ({ id: `${game}|${side || 'home'}|ml`, game, kind: 'ml', side: side || 'home', p, fair, dec, price: amOf(dec), start: new Date(t0 + 60000 * (parseInt(game.slice(1), 10) || 0)).toISOString(), mu: `${game} @ X` });
+    const L = (game, rk, oth, dec, side) => ({ id: `${game}|${side || 'home'}|ml`, game, kind: 'ml', side: side || 'home', p: S_CHANCE === 'fair' ? oth : rk, fair: S_CHANCE === 'fair' ? rk : oth, dec, price: amOf(dec), start: new Date(t0 + 60000 * (parseInt(game.slice(1), 10) || 0)).toISOString(), mu: `${game} @ X` });
     const G = n => `G${String(n).padStart(2, '0')}`;
     const pools = [
       /* the 3 legs G02, G03, G04 tie the pair on the chance (0.3) and have the larger fair product, so only the rule of fewer legs picks the pair */
@@ -8355,9 +8356,10 @@ async function sPlantedPools() {
       ['the tie window is relative', 2.1, [L('G01', 0.03, 0.6, 50), L('G02', 0.03, 0.5, 50), L('G03', 0.03000001, 0.4, 50)], ['G01|home|ml', 'G03|home|ml']],
       ['1.5 x 1.4 pays +110', 2.1, [L('G01', 0.7, 0.6, 1.5), L('G02', 0.7, 0.62, 1.4), L('G03', 0.3, 0.25, 3)], ['G01|home|ml', 'G02|home|ml']],
       ['a pair a cent under $2.10 does not pay +110', 2.1, [L('G01', 0.7, 0.6, 1.5), L('G02', 0.69, 0.62, 1 + 100 / 254), L('G03', 0.3, 0.25, 3)], ['G01|home|ml', 'G03|home|ml']],
-      ['twelve legs at the most: twelve of 1.2 pay +700', 8, Array.from({ length: 13 }, (_, i) => L(G(i + 1), 0.9, 0.8, 1.2)), Array.from({ length: 12 }, (_, i) => `${G(i + 1)}|home|ml`)],
+      /* the cap (nhl v36: 4): as many legs as the cap pay +700 and one fewer do not; one leg more than the cap would, and is not taken */
+      [`${S_CAP} legs at the most: ${S_CAP} pay +700`, 8, Array.from({ length: S_CAP + 1 }, (_, i) => L(G(i + 1), 0.9, 0.8, Math.pow(8, 1 / S_CAP) * 1.005)), Array.from({ length: S_CAP }, (_, i) => `${G(i + 1)}|home|ml`)],
       /* 1.18 to the 12th is 7.29, under 8; to the 13th 8.60: a cap of 13 would take 13 legs here */
-      ['twelve legs at the most: none of 1.18 pays +700', 8, Array.from({ length: 14 }, (_, i) => L(G(i + 1), 0.9, 0.8, 1.18)), null],
+      [`${S_CAP} legs at the most: none pays +700 under the cap`, 8, Array.from({ length: S_CAP + 2 }, (_, i) => L(G(i + 1), 0.9, 0.8, Math.pow(8, 1 / S_CAP) * 0.995)), null],
       ['one leg a game', 2.1, [L('G01', 0.8, 0.7, 1.6), L('G01', 0.79, 0.7, 1.62, 'away'), L('G02', 0.3, 0.25, 3)], ['G01|home|ml', 'G02|home|ml']],
       /* a team leg and a player's line of one game: the two of them would be the likeliest (0.48 at 2.2), but one leg a game takes
          G01's moneyline with G02's (0.36 at 3.68) */

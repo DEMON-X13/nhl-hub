@@ -1446,7 +1446,7 @@ ul.gs-mm li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;
 </div>
 <script>
 'use strict';
-const APP_BUILD = 'nhl v35 · 2026-11-13';
+const APP_BUILD = 'nhl v36 · 2026-12-19';
 const STATE_URL = 'state.json';
 const ESPN_SB = 'https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/scoreboard';
 const KEY = 'nhl_v1';
@@ -2467,7 +2467,7 @@ const ETZ = { timeZone: 'America/New_York' };
    and 12% by the model, else the likeliest of that size), kept for the words of the days it chose */
 const PB_TIERS = [['safe', 'Safe', 2, 0, 2.1], ['med', 'Medium', 2, 0, 4], ['aggr', 'Aggressive', 2, 0, 8]];
 const PB_TIERS_V30 = [['safe', 'Safe', 2, 0], ['med', 'Medium', 3, 0.25], ['aggr', 'Aggressive', 4, 0.12]];
-const PB_LV_CAP = 12, PB_PICK = 'likeliest-any', PB_CHANCE = 'model';
+const PB_LV_CAP = 4, PB_PICK = 'likeliest-any', PB_CHANCE = 'fair';      // nhl v36 (19 December 2026, the owner's call): at most 4 legs, ranked by DraftKings' fair chance, which the record had matched where the model ran high
 /* the Top 50's bet types: the three team markets and, since nhl v18, DraftKings' player lines, Overs (the anytime goal among them) and
    Unders; Build from's three mixes, the NFL hub's */
 const PB_KINDS = ['ml', 'pl', 'ou', 'po', 'pu'];
@@ -5220,7 +5220,7 @@ function gameModels(g) {
   /* the NFL's three as the Pick'em Record reads them (pkCall): the call frozen with the game's own, else, for a final from before the
      models existed, its backtest, which the row says */
   const ph = id => { const x = pkCall(g, id); return x && typeof x.c.pHome === 'number' ? [x.c.pHome, x.bt] : [null, false]; };
-  return [['The call', g.pHome], ['Alpha', ...ph('alpha')], ['The Joker', ...ph('joker')], ['ELO Model', ...ph('elom')], ['DraftKings', dk]].filter(r => typeof r[1] === 'number' && isFinite(r[1]));
+  return [['The call', g.pHome], ['The Joker', ...ph('joker')], ['ELO Model', ...ph('elom')], ['DraftKings', dk]].filter(r => typeof r[1] === 'number' && isFinite(r[1]));
 }
 /* Matchup: each club's attack against the other's defence and goalie, by the player model's own parts (goals a game against an
    average club: the club's offence; its defence and this game's goalie), each ranked among the clubs, the gap between them tagged;
@@ -5411,7 +5411,6 @@ function ppAdd(key) {
    "Week by week"; and "Bets record", what the Record tab showed (the state's `record`: the season and each month, straight up and
    the sides the call took). #record and a stored `record` tab open it */
 const PK_MODELS = [
-  { id: 'alpha', key: 'alpha', name: 'Alpha', sub: "the club Elo with each club's shots, goals and goalie: a margin model, as the NFL hub's Alpha", c: 'var(--m-alpha)' },
   { id: 'joker', key: 'joker', name: 'The Joker', sub: "boosted trees on the market and every pre-game number, as the NFL hub's Joker", c: 'var(--m-joker)' },
   { id: 'elom', key: 'elo', name: 'ELO Model', sub: "the player ratings on the Joker's baseline, as the NFL hub's ELO Model", c: 'var(--m-elom)' },
   { id: 'call', name: 'The call', sub: "the site's own pick: the player ratings, blended with the club Elo", c: 'var(--m-call)' },

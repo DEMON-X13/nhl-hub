@@ -733,7 +733,7 @@ function sPool(sl, kinds, off, reads) {
    1e-9, fewer legs, the larger product of the other chance, the lower of the sorted leg ids joined by commas. Its chance, fair chance and
    price worked in leg order, as the page and the record work them. Memoised on the pool (its legs' ids and numbers) and the price, since
    holdSuggest runs at many clocks and after every read */
-const S_CAP = 12, S_TIE = 1e-9, S_PICK = 'likeliest-any', S_CHANCE = 'model';      // the owner's 11 November 2026 call: ranked by the model
+const S_CAP = 4, S_TIE = 1e-9, S_PICK = 'likeliest-any', S_CHANCE = 'fair';      // nhl v36: the owner's 19 December 2026 call, at most 4 legs ranked by DraftKings' fair chance      // the owner's 11 November 2026 call: ranked by the model
 const S_LV_MEMO = new Map();
 function sLevel(legs, minDec, chance) {
   chance = chance || S_CHANCE;
@@ -4959,7 +4959,7 @@ function gpWindowWrongs(w, g, ms) {
     const dkp = sPkLined(g.line) ? sImp(+g.line.homeML) / (sImp(+g.line.homeML) + sImp(+g.line.awayML)) : null, mk = id => { const x = sPkModel(g, id, S); return x && num(x.c.pHome) ? x.c.pHome : null; }, bt = id => { const x = sPkModel(g, id, S); return !!(x && x.bt); };
     /* Alpha, the Joker and the ELO Model: the call frozen with the game's own, else, for a final from before they existed, its backtest, said on the row.
        No Team Elo (nhl v32, the owner's "should we just scrap Team Elo model"): the club ratings alone are no pick here, as on the Pick'em Record */
-    const MW = [['The call', g.pHome, 'call'], ['Alpha', mk('alpha'), 'alpha', bt('alpha')], ['The Joker', mk('joker'), 'joker', bt('joker')], ['ELO Model', mk('elom'), 'elom', bt('elom')], ['DraftKings', dkp, 'dk']].filter(r => num(r[1]));
+    const MW = [['The call', g.pHome, 'call'], ['The Joker', mk('joker'), 'joker', bt('joker')], ['ELO Model', mk('elom'), 'elom', bt('elom')], ['DraftKings', dkp, 'dk']].filter(r => num(r[1]));
     const MH = [...md.querySelectorAll('.ddrow[data-gs-model]')].map(r => [r.dataset.gsModel, txt(r.querySelector('.ttag')), txt(r.querySelector('.ddelo')), txt(r.querySelector('.ddend'))]);
     const CWm = slCallS(g);      /* the call's own row reads as the list and the page write it */
     ck(eqA(MH, MW.map(([n, p, id, b]) => id === 'call' && CWm ? [n, ab(CWm.pick), `${CWm.conf}%`, ''] : [n, ab(p >= 0.5 ? g.home : g.away), PBS.pctW(Math.max(p, 1 - p)), b ? 'backtest' : ''])), `Matchup, the models: each model's pick and its chance, the call first, DraftKings last where the game has both moneylines (${JSON.stringify(MH)})`);
@@ -6195,7 +6195,7 @@ async function theLook() {
    tab). On the state, on a copy with no final, and on a copy of one month planting an unlined final, a game whose two ratings part, a
    level price, a model's own call over its backtest, a final with neither, a total and a puck line that push, a band with no game, a
    chance that rounds up into a band and an away pick at pHome 0.455 */
-const PK_S = [['alpha', 'Alpha'], ['joker', 'The Joker'], ['elom', 'ELO Model'], ['call', 'The call'], ['dk', 'DraftKings']];
+const PK_S = [['joker', 'The Joker'], ['elom', 'ELO Model'], ['call', 'The call'], ['dk', 'DraftKings']];
 const PK_MK = { alpha: 'alpha', joker: 'joker', elom: 'elo' };
 /* one of the NFL's three on a game: the call frozen with the game's own (`models`), else, with none, the state's backtest of it */
 function sPkModel(g, id, St) {

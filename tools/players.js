@@ -432,5 +432,9 @@ function main() {
   const topG = Object.values(players).filter(p => p.pos === 'G' && p.gp >= 10).sort((a, b) => b.v - a.v).slice(0, 3).map(p => `${p.name} ${p.v}`).join(', ');
   log(`players.json: ${Object.keys(players).length} players, ${Object.keys(upcoming).length} upcoming, ${same ? 'unchanged' : 'written'}. Top skaters: ${top}. Top goalies: ${topG}`);
 }
-if (require.main === module) main();
+/* the daily run is Blood's where the job built it (tools/blood.js); the refit is always this file's */
+if (require.main === module) {
+  if (process.argv[2] === 'fit') main();
+  else require('./blood').step('players', [OUTF], { NHL_DATA: DATA, NHL_STATE: STATE_F }, main, t => t.replace(/"generated":("[^"]*"|null)\}$/, ''));
+}
 module.exports = { loadGames, replay, Model, LEAGUE, regGoals, shotsFor };

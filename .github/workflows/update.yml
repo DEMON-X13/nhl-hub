@@ -21,7 +21,7 @@ on:
     # state the page reads is the new job's from the first minute, not the next scheduled slot hours later; so does
     # a same-game table measured again (data/corr.json), which the state carries and the smoke holds it to
     branches: [main]
-    paths: ["tools/*.js", "tools/package*.json", "index.html", "data/corr.json", ".github/workflows/update.yml"]
+    paths: ["tools/*.js", "tools/package*.json", "blood/**", "index.html", "data/corr.json", ".github/workflows/update.yml"]
 
 permissions:
   contents: write
@@ -45,8 +45,32 @@ jobs:
           node-version: 22
       - run: npm ci
         working-directory: tools
+      # The player model's daily run and the props model's numbers are Blood's (blood/, CLAUDE.md "Blood"): the toolchain pinned
+      # by version and checksum and cached between runs, the binary built here. If any of it fails, the job carries on in
+      # JavaScript (tools/blood.js), a warning said, so a toolchain in pre-alpha can never stop a publish
+      - name: Cache the Blood toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/blood-0.0.28
+          key: blood-0.0.28-linux-x86_64-6722f48ec040
+      - name: Build the Blood tools
+        continue-on-error: true
+        run: |
+          set -e
+          T="$HOME/blood-0.0.28"
+          if [ ! -x "$T/blood" ]; then
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/blood.tgz" https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz
+            echo "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  $RUNNER_TEMP/blood.tgz" | sha256sum -c -
+            mkdir -p "$T" && tar -xzf "$RUNNER_TEMP/blood.tgz" -C "$T"
+          fi
+          cd blood && "$T/blood" build -o "$RUNNER_TEMP/nhl"
+          echo "NHL_BLOOD=$RUNNER_TEMP/nhl" >> "$GITHUB_ENV"
       - name: Play the job offline first (today's data, a fabricated season, the playoffs, the rollover)
         run: node tools/simulate.js
+        env:
+          # on a change to the job (not a scheduled run), every Blood step of the simulation is run in JavaScript too and must
+          # come out byte for byte the same
+          NHL_BLOOD_CHECK: ${{ github.event_name != 'schedule' && '1' || '' }}
       - name: Read the scores through today, so last night's finals are in the state before they are boxed
         run: node tools/update.js --scores
       - name: Pull the new box scores and the injury report

@@ -1,0 +1,204 @@
+namespace pjport
+
+// JavaScript's own behaviour where the port must reproduce it byte for byte: Number#toFixed, Math.round, JSON.stringify's
+// strings, the integer-key order of Object.entries, espn.js's normName and players.js's two status patterns, and dates.
+
+// ---------- numbers ----------
+/// Math.round: the nearest integer, halves up.
+pub fn js_round(x: f64) -> f64 {
+    let f = std.f64.floor(x)
+    if x - f >= 0.5 { f + 1.0 } else { f }
+}
+
+priv fn pow5(f: u64) -> u64 {
+    let p: u64 = 1
+    for i in 0..f { p *= 5 }
+    p
+}
+
+/// Number#toFixed(f) for 0 <= f <= 4 on the exact value of x (ties to the larger magnitude), e.g. "-0.000".
+pub fn to_fixed(x: f64, f: u64) -> str {
+    if std.f64.is_nan(x) { return "NaN" }
+    let bits = std.f64.to_bits(x)
+    let neg = x < 0.0
+    let ex = (bits >> 52) & 2047
+    let frac = bits & 4503599627370495
+    let m: u64 = if ex == 0 { frac } else { frac | 4503599627370496 }
+    let e: i64 = if ex == 0 { -1074 } else { ex.to_i64() - 1075 }
+    let t = m * pow5(f)
+    let s = e + f.to_i64()
+    let n: u64 = 0
+    if s >= 0 { n = t << s.to_u64() } else {
+        let sh = (-s).to_u64()
+        if sh >= 64 { n = 0 } else {
+            n = t >> sh
+            let rem = t & ((1 << sh) - 1)
+            let half: u64 = 1 << (sh - 1)
+            if rem >= half { n += 1 }
+        }
+    }
+    let digits = "$n"
+    while digits.len() < f + 1 { digits = "0$digits" }
+    let k = digits.len() - f
+    let out = if neg { "-" } else { "" }
+    out.push(digits[0..k])
+    if f > 0 {
+        out.push(".")
+        out.push(digits[k..digits.len()])
+    }
+    out
+}
+
+/// +x.toFixed(f), as JSON.stringify writes that number.
+pub fn fixed_num(x: f64, f: u64) -> str {
+    if !std.f64.is_finite(x) { return "null" }
+    let s = to_fixed(x, f)
+    let end = s.len()
+    if s.contains(".") {
+        while end > 0 && s.byte(end - 1) == '0' { end -= 1 }
+        if end > 0 && s.byte(end - 1) == '.' { end -= 1 }
+    }
+    let t: str = s[0..end].clone()
+    if t == "-0" { return "0" }
+    t
+}
+
+/// An integral double as JSON writes it.
+pub fn int_num(x: f64) -> str {
+    if x < 0.0 { "-${(-x).to_u64()}" } else { "${x.to_u64()}" }
+}
+
+// ---------- JSON text ----------
+priv fn hex_digit(n: u8) -> u8 { if n < 10 { '0' + n } else { 'a' + n - 10 } }
+
+/// A string as JSON.stringify writes it: quotes, backslashes and control characters escaped, nothing else.
+pub fn jstr(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_byte('"')
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '"' { b.push_str("\\\"") }
+        else if c == '\\' { b.push_str("\\\\") }
+        else if c == '\n' { b.push_str("\\n") }
+        else if c == '\r' { b.push_str("\\r") }
+        else if c == '\t' { b.push_str("\\t") }
+        else if c == 8 { b.push_str("\\b") }
+        else if c == 12 { b.push_str("\\f") }
+        else if c < 32 {
+            b.push_str("\\u00")
+            b.push_byte(hex_digit(c >> 4))
+            b.push_byte(hex_digit(c & 15))
+        } else { b.push_byte(c) }
+    }
+    b.push_byte('"')
+    b.to_str() ?? ""
+}
+pub fn jstr_or_null(o: Option<str>) -> str { if o is .Some(s) { jstr(s) } else { "null" } }
+
+// ---------- JSON input ----------
+pub fn opt_str(c: std.json.Cursor, key: str) -> Option<str> {
+    let f = (c.opt_field(key) ?? .None)
+    if f is .Some(v) { if (v.kind() catch { _ => std.json.Kind.Null }) is .Str { return .Some(v.as_str() ?? "") } }
+    .None
+}
+pub fn str_or(c: std.json.Cursor, key: str, d: str) -> str { opt_str(c, key) ?? d }
+pub fn opt_num(c: std.json.Cursor, key: str) -> Option<f64> {
+    let f = (c.opt_field(key) ?? .None)
+    if f is .Some(v) { if (v.kind() catch { _ => std.json.Kind.Null }) is .Number { return .Some(v.as_f64() ?? 0.0) } }
+    .None
+}
+pub fn num_or(c: std.json.Cursor, key: str, d: f64) -> f64 { opt_num(c, key) ?? d }
+/// A field read as JavaScript's truthiness would test it: true, a non-zero number or a non-empty string.
+pub fn truthy(c: std.json.Cursor, key: str) -> bool {
+    let f = (c.opt_field(key) ?? .None)
+    if f is .Some(v) {
+        let k = v.kind() catch { _ => std.json.Kind.Null }
+        if k is .Bool { return v.as_bool() ?? false }
+        if k is .Number { return (v.as_f64() ?? 0.0) != 0.0 }
+        if k is .Str { return !(v.as_str() ?? "").is_empty() }
+        if k is .Array || k is .Object { return true }
+    }
+    false
+}
+/// A field's raw JSON text ("null" where absent).
+pub fn raw_of(c: std.json.Cursor, key: str) -> str {
+    let f = (c.opt_field(key) ?? .None)
+    if f is .Some(v) {
+        let r = v.raw() catch { _ => { return "null" } }
+        return std.text.from_utf8_slice(r) ?? "null"
+    }
+    "null"
+}
+
+/// Whether a field is there at all (JavaScript's `x.k !== undefined`), and whether it is a number.
+pub fn has_key(c: std.json.Cursor, key: str) -> bool { (c.opt_field(key) ?? .None) is .Some(_) }
+pub fn has_num(c: std.json.Cursor, key: str) -> bool { opt_num(c, key) is .Some(_) }
+
+/// A number as JavaScript's JSON.stringify writes it: Blood's shortest round-trip digits, laid out by ECMAScript's Number::toString rule.
+pub fn js_num(x: f64) -> str {
+    if std.f64.is_nan(x) || !std.f64.is_finite(x) { return "null" }
+    if x == 0.0 { return "0" }
+    let w = std.json.Writer.new()
+    w.f64(std.f64.abs(x))
+    let s = w.finish()
+    // split into the digits and the exponent: value = 0.d1d2..dk x 10^n
+    let mant = s.clone()
+    let ex: i64 = 0
+    let i = s.find("e") ?? s.len()
+    if i < s.len() {
+        mant = s[0..i].clone()
+        let es = s[i + 1..s.len()]
+        ex = if es.starts_with("+") { std.num.parse_i64(es[1..es.len()]) ?? 0 } else { std.num.parse_i64(es) ?? 0 }
+    }
+    let dot = mant.find(".") ?? mant.len()
+    let ip = mant[0..dot]
+    let fp = if dot < mant.len() { mant[dot + 1..mant.len()] } else { "" }
+    let all = "$ip$fp"
+    let lead: u64 = 0
+    while lead < all.len() && all[lead..lead + 1] == "0" { lead += 1 }
+    let tail = all.len()
+    while tail > lead && all[tail - 1..tail] == "0" { tail -= 1 }
+    let d = all[lead..tail]
+    let k = d.len().to_i64()
+    let n = ip.len().to_i64() - lead.to_i64() + ex
+    let sign = if x < 0.0 { "-" } else { "" }
+    if k <= n && n <= 21 {
+        let z = ""
+        for _ in 0..(n - k) { z.push("0") }
+        return "$sign$d$z"
+    }
+    if 0 < n && n <= 21 { return "$sign${d[0..n.to_u64()]}.${d[n.to_u64()..d.len()]}" }
+    if -6 < n && n <= 0 {
+        let z = ""
+        for _ in 0..(-n) { z.push("0") }
+        return "${sign}0.$z$d"
+    }
+    let e = n - 1
+    let es = if e >= 0 { "+$e" } else { "$e" }
+    if k == 1 { return "$sign${d}e$es" }
+    "$sign${d[0..1]}.${d[1..d.len()]}e$es"
+}
+pub fn opt_bool(c: std.json.Cursor, key: str) -> Option<bool> {
+    let f = (c.opt_field(key) ?? .None)
+    if f is .Some(v) { if (v.kind() catch { _ => std.json.Kind.Null }) is .Bool { return .Some(v.as_bool() ?? false) } }
+    .None
+}
+
+/// JSON text as JSON.stringify would write it again: the whitespace outside strings taken out (the numbers and strings kept as written).
+pub fn compact(raw: str) -> str {
+    let out: Vec<u8> = []
+    let b = std.bytes.of_str(raw)
+    let v = b.view_of()
+    let ins = false
+    let esc = false
+    for ch in v {
+        if ins {
+            out.push(ch)
+            if esc { esc = false } else if ch == '\\' { esc = true } else if ch == '"' { ins = false }
+        } else if ch == '"' {
+            ins = true
+            out.push(ch)
+        } else if ch != ' ' && ch != '\n' && ch != '\r' && ch != '\t' { out.push(ch) }
+    }
+    out.into_str() ?? raw.clone()
+}

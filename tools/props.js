@@ -579,19 +579,11 @@ function project(C, PJson, S, games, view) {
 }
 
 /* ---------- the job's step ---------- */
-async function main() {
-  const backfill = process.argv.includes('--backfill');
-  const S = fs.existsSync(STATE_F) ? readJSON(STATE_F) : null;
-  /* 1. the record: new finals' closing props, once each */
-  let rec = { asked: 0, read: 0, none: 0, failed: 0, waiting: 0, why: null };
-  try { rec = await record(S, backfill); } catch (e) { warn(`closing props: ${e.message}`); rec.failed++; rec.why = e.message; }
-  if (backfill) return;
-  if (!fs.existsSync(MODEL_F)) { warn('no data/props_model.json: run node tools/props.js fit; no projections this run'); return; }
-  const M = readJSON(MODEL_F), C = M.params, sha = M.sha;
-  if (shaOf(C) !== sha) throw new Error(`data/props_model.json's params are not the ones its sha names (${shaOf(C)} vs ${sha}): refit or restore it`);
+/* steps 2 to 4, the numbers: the walks, the projections and the ledger (written); props.json's object but for ESPN's reads */
+function numbers(S, M, C, sha) {
   const PJ = require('./players');
   const PJson = fs.existsSync(path.join(DATA, 'players.json')) ? readJSON(path.join(DATA, 'players.json')) : null;
-  if (!S || !PJson) { warn('no state or players.json: no projections this run'); return; }
+  if (!S || !PJson) { warn('no state or players.json: no projections this run'); return null; }
   /* 2. the boxed games, walked for each player's history (the context of a game played is read only when fitting; tonight's
      is players.json's upcoming: each side's expected shots and goals from players.js's own run) */
   const games = PJ.loadGames().games;
@@ -646,9 +638,46 @@ async function main() {
     fair: { main: 'over', yes: M.report && M.report.fair ? M.report.fair.yes : null, yesFrom: M.report && M.report.fair ? M.report.fair.from : null },
     ledger: { of: L.bar.lines, compared: s.compared, graded_games: s.graded_games, standing: s.standing, decision: L.decision ? L.decision.verdict : null,
       model: sc ? sc.model : null, market: sc ? sc.market : null, bets: sc ? { n: sc.bets.n, won: sc.bets.won, units: sc.bets.units } : null, registered: L.bar_registered },
-    record: rec, games: P.games, skipped: P.skipped,
+    record: null, games: P.games, skipped: P.skipped,
     mm: Object.assign({}, MM, { ctx: C.sk[MM.stat].ctx }),            // the Mismatches' rule and the model's average game (cx's base)
   };
+  return out;
+}
+
+async function main() {
+  const backfill = process.argv.includes('--backfill');
+  const S = fs.existsSync(STATE_F) ? readJSON(STATE_F) : null;
+  /* 1. the record: new finals' closing props, once each */
+  let rec = { asked: 0, read: 0, none: 0, failed: 0, waiting: 0, why: null };
+  try { rec = await record(S, backfill); } catch (e) { warn(`closing props: ${e.message}`); rec.failed++; rec.why = e.message; }
+  if (backfill) return;
+  if (!fs.existsSync(MODEL_F)) { warn('no data/props_model.json: run node tools/props.js fit; no projections this run'); return; }
+  const M = readJSON(MODEL_F), C = M.params, sha = M.sha;
+  if (shaOf(C) !== sha) throw new Error(`data/props_model.json's params are not the ones its sha names (${shaOf(C)} vs ${sha}): refit or restore it`);
+  /* 2 to 4: Blood's where the job built it (tools/blood.js), else this file's; checking, both, and the two compared */
+  const B = require('./blood');
+  let out = null;
+  if (!B.binary() || !fs.existsSync(path.join(DATA, 'players.json')) || !S) out = numbers(S, M, C, sha);
+  else {
+    const core = path.join(fs.mkdtempSync(path.join(require('os').tmpdir(), 'nhl-props-')), 'core.json');
+    const before = B.snap([LEDGER_F]);
+    const ok = B.run('props', { NHL_DATA: DATA, NHL_STATE: STATE_F, NHL_NOW: NOW, NHL_TODAY: TODAY, NHL_PROPS_CORE: core });
+    if (ok && !B.checking()) out = JSON.parse(fs.readFileSync(core, 'utf8'));
+    else {
+      const blood = B.snap([LEDGER_F]);
+      if (B.checking() || !ok) B.put([LEDGER_F], before);
+      out = numbers(S, M, C, sha);
+      if (ok) {
+        const a = fs.readFileSync(LEDGER_F, 'utf8'), b = blood[0] ? blood[0].toString('utf8') : '';
+        if (a !== b) throw new Error(`Blood's props wrote the ledger other than the JavaScript does, ${B.where(a, b)}`);
+        const ca = JSON.stringify(out), cb = fs.readFileSync(core, 'utf8');
+        if (ca !== cb) throw new Error(`Blood's props made props.json other than the JavaScript does, ${B.where(ca, cb)}`);
+        log("Blood's props: the same ledger and projections as the JavaScript's");
+      }
+    }
+  }
+  if (!out) return;
+  out.record = rec;
   const prevOut = fs.existsSync(OUT_F) ? readJSON(OUT_F) : null;
   /* 5. DraftKings' player lines on every game projected (today and tomorrow, Eastern), read every run from ESPN's propBets, as
      tools/espn.js's propsOf parses them: the page draws them on load, and since the owner's call of 25 October 2026 ("use player
@@ -674,8 +703,8 @@ async function main() {
   const same = prevOut && JSON.stringify(Object.assign({}, prevOut, { generated: null })) === JSON.stringify(Object.assign({}, out, { generated: null }));
   if (same) out.generated = prevOut.generated;
   if (!same) fs.writeFileSync(OUT_F, JSON.stringify(out));
-  const nP = Object.values(P.games).reduce((a, r) => a + r.homeP.skaters.length + r.awayP.skaters.length, 0);
-  log(`props.json: ${Object.keys(P.games).length} games through ${addDays(TODAY, 1)} projected (${nP} skaters)${P.skipped ? `, ${P.skipped} with no lineup from players.js` : ''}; ${same ? 'unchanged' : 'written'}`);
+  const nP = Object.values(out.games).reduce((a, r) => a + r.homeP.skaters.length + r.awayP.skaters.length, 0);
+  log(`props.json: ${Object.keys(out.games).length} games through ${addDays(TODAY, 1)} projected (${nP} skaters)${out.skipped ? `, ${out.skipped} with no lineup from players.js` : ''}; ${same ? 'unchanged' : 'written'}`);
 }
 
 /* ---------- the fit: constants, walk-forward and the market test ---------- */

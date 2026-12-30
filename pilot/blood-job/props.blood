@@ -1,0 +1,1062 @@
+namespace pjport
+
+// A port of tools/props.js's daily run, its numbers: the walk over every box score, tonight's projections, and the shadow
+// ledger (freeze, grade, the bar, the summary). ESPN's reads (the closing props a final, DraftKings' player lines on the games
+// projected) stay JavaScript in pilot/blood-job/props.js: Blood's standard library has no HTTPS client.
+
+// ---------- the model's constants ----------
+pub struct SkC { h: f64, carry: f64, m: f64, e: f64, r: Option<f64>, ctx: f64 }
+@derive(Copy)
+pub struct GkC { h: f64, carry: f64, m: f64, e: f64, share: f64, sd: f64 }
+pub struct PC { sk: Vec<SkC>, gk: GkC, lg_shots_half: f64 }
+
+pub fn stats() -> Vec<str> { ["g", "a", "pts", "s", "bs"] }
+priv fn is_shot(k: u64) -> bool { k == 3 || k == 4 }
+
+pub fn read_pc(c: std.json.Cursor) -> PC {
+    let sk: Vec<SkC> = []
+    let sc = (c.opt_field("sk") ?? .None) ?? std.json.Cursor.new([])
+    for k in stats() {
+        let x = (sc.opt_field(k) ?? .None) ?? std.json.Cursor.new([])
+        sk.push(SkC { h: num_or(x, "H", 0.0), carry: num_or(x, "carry", 0.0), m: num_or(x, "M", 0.0), e: num_or(x, "e", 0.0), r: opt_num(x, "r"), ctx: num_or(x, "ctx", 0.0) })
+    }
+    let g = (c.opt_field("gk") ?? .None) ?? std.json.Cursor.new([])
+    PC { sk, gk: GkC { h: num_or(g, "H", 0.0), carry: num_or(g, "carry", 0.0), m: num_or(g, "M", 0.0), e: num_or(g, "e", 0.0), share: num_or(g, "share", 0.0), sd: num_or(g, "sd", 0.0) }, lg_shots_half: num_or(c, "lgShotsHalf", 0.0) }
+}
+
+priv fn r3(x: f64) -> f64 { js_round(x * 1000.0) / 1000.0 }
+priv fn r4(x: f64) -> f64 { js_round(x * 10000.0) / 10000.0 }
+priv fn r6(x: f64) -> f64 { js_round(x * 1000000.0) / 1000000.0 }
+
+// ---------- the distributions ----------
+priv fn erfc(x: f64) -> f64 {
+    let z = std.f64.abs(x)
+    let t = 1.0 / (1.0 + 0.5 * z)
+    let r = t * std.f64.exp(-z * z - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806 + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))))
+    if x >= 0.0 { r } else { 2.0 - r }
+}
+priv fn phi_n(x: f64) -> f64 { 1.0 - 0.5 * erfc(x / 1.4142135623730951) }
+
+pub fn to_basis(ps: Vec<f64>) -> Vec<i64> {
+    let tot: f64 = 0.0
+    for p in ps { tot = tot + p }
+    let raw: Vec<f64> = []
+    let fl: Vec<i64> = []
+    for p in ps {
+        let r = p / tot * 10000.0
+        raw.push(r)
+        fl.push(std.f64.floor(r).to_i64())
+    }
+    let sum: i64 = 0
+    for f in fl { sum += f }
+    let left = 10000 - sum
+    // the order: the largest remainder first, ties to the lower index (a stable insertion sort on the remainder)
+    let ord: Vec<u64> = []
+    let rem: Vec<f64> = []
+    for i in 0..raw.len() {
+        ord.push(i)
+        rem.push(raw[i] - fl[i].to_f64())
+    }
+    for i in 1..ord.len() {
+        let j = i
+        while j > 0 && rem[ord[j - 1]] < rem[ord[j]] {
+            ord.swap(j - 1, j)
+            j -= 1
+        }
+    }
+    let i: u64 = 0
+    while left > 0 {
+        let at = ord[i % ord.len()]
+        fl[at] = fl[at] + 1
+        i += 1
+        left -= 1
+    }
+    fl
+}
+
+pub struct Dist { lo: i64, d: Vec<i64> }
+
+pub fn dist_sk(mu0: f64, r: Option<f64>) -> Dist {
+    let mu = std.f64.max(mu0, 0.000000001)
+    let p: Vec<f64> = []
+    let q: f64 = 0.0
+    if r is .Some(rr) {
+        q = mu / (rr + mu)
+        p.push(std.f64.exp(rr * std.f64.ln(rr / (rr + mu))))
+    } else { p.push(std.f64.exp(-mu)) }
+    let sum = 0.0 + p[0]
+    let k: u64 = 1
+    loop {
+        let kf = k.to_f64()
+        let v = if r is .Some(rr) { p[k - 1] * (kf - 1.0 + rr) / kf * q } else { p[k - 1] * mu / kf }
+        p.push(v)
+        sum = sum + v
+        if k >= 2 {
+            let tail = 1.0 - sum
+            if tail < 0.0005 || k >= 40 {
+                p.push(std.f64.max(0.0, tail))
+                return Dist { lo: 0, d: to_basis(p) }
+            }
+        }
+        k += 1
+    }
+}
+
+pub fn dist_sv(mu: f64, sd: f64) -> Dist {
+    let lo = std.f64.max(0.0, std.f64.floor(mu - 4.0 * sd))
+    let hi = std.f64.ceil(mu + 4.0 * sd)
+    let ps: Vec<f64> = []
+    let k = lo
+    while k <= hi {
+        let v = if k == lo { phi_n((k + 0.5 - mu) / sd) } else if k == hi { 1.0 - phi_n((k - 0.5 - mu) / sd) } else { phi_n((k + 0.5 - mu) / sd) - phi_n((k - 0.5 - mu) / sd) }
+        ps.push(v)
+        k = k + 1.0
+    }
+    Dist { lo: lo.to_i64(), d: to_basis(ps) }
+}
+
+pub fn dist_of(stat: str, mu: f64, c: PC) -> Dist {
+    if stat == "sv" { return dist_sv(mu, c.gk.sd) }
+    let ss = stats()
+    for i in 0..ss.len() { if ss[i] == stat { return dist_sk(mu, c.sk[i].r) } }
+    dist_sk(mu, .None)
+}
+
+pub fn p_over(dd: Dist, l: f64) -> f64 {
+    let k = std.f64.floor(l).to_i64() + 1
+    let top = dd.lo + dd.d.len().to_i64() - 1
+    if k > top { return 0.0 }
+    let s: i64 = 0
+    for i in 0..dd.d.len() {
+        let v = dd.lo + i.to_i64()
+        if v >= k || (i == 0 && k <= dd.lo) { s += dd.d[i] }
+    }
+    s.to_f64() / 10000.0
+}
+pub fn implied(am: f64) -> f64 { if am > 0.0 { 100.0 / (am + 100.0) } else { -am / (-am + 100.0) } }
+pub fn payout(am: f64) -> f64 { if am > 0.0 { am / 100.0 } else { 100.0 / -am } }
+
+pub fn dist_json(dd: Dist, lo: bool) -> str {
+    let parts: Vec<str> = []
+    for x in dd.d { parts.push("$x") }
+    if lo { ",\"lo\":${dd.lo},\"d\":[${std.text.join(parts, ",")}]" } else { ",\"d\":[${std.text.join(parts, ",")}]" }
+}
+
+// ---------- the walk ----------
+pub struct Px { st: Vec<f64>, h: f64, hs: f64, toi: Vec<f64>, pos: str, team: str, name: str }
+pub struct LgS { st: Vec<f64>, h: f64, hs: f64 }
+pub struct Gx { sv: f64, sa: f64 }
+pub struct Walk { at: Map<str, u64>, pl: Vec<Px>, lg: Vec<LgS>, gat: Map<str, u64>, gl: Vec<Gx>, lsv: f64, lsa: f64 }
+
+priv fn grp_i(pos: str) -> u64 { if pos == "D" { 1 } else { 0 } }
+
+pub fn starter_of(b: Game, team: str) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..b.goalies.len() {
+        let x = b.goalies[i]
+        if x.team != team || !(x.toi > 0.0) { continue }
+        if x.st { return .Some(i) }
+    }
+    for i in 0..b.goalies.len() {
+        let x = b.goalies[i]
+        if x.team != team || !(x.toi > 0.0) { continue }
+        if best is .Some(j) { if x.toi > b.goalies[j].toi { best = .Some(i) } } else { best = .Some(i) }
+    }
+    best
+}
+
+pub fn walk(games: Vec<Game>, hh: f64, carry: f64) -> Walk {
+    let d = std.f64.pow(0.5, 1.0 / hh)
+    let ld = std.f64.pow(0.5, 1.0 / 500.0)
+    let w = Walk { at: Map.new(), pl: [], lg: [LgS { st: [0.0, 0.0, 0.0, 0.0, 0.0], h: 0.0, hs: 0.0 }, LgS { st: [0.0, 0.0, 0.0, 0.0, 0.0], h: 0.0, hs: 0.0 }], gat: Map.new(), gl: [], lsv: 0.0, lsa: 0.0 }
+    let season: i64 = -1
+    let started = false
+    for b in games {
+        if !started || b.season != season {
+            if started {
+                for x in mut w.pl {
+                    for k in 0..5 { x.st[k] = x.st[k] * carry }
+                    x.h = x.h * carry
+                    x.hs = x.hs * carry
+                }
+                for x in mut w.gl {
+                    x.sv = x.sv * carry
+                    x.sa = x.sa * carry
+                }
+            }
+            season = b.season
+            started = true
+        }
+        let shots_known = false
+        for s in b.skaters { if s.has_s { shots_known = true } }
+        for s in b.skaters {
+            if !(s.toi > 0.0) { continue }
+            let xi = if w.at.lookup(s.id) is .Some(i) { i } else {
+                w.pl.push(Px { st: [0.0, 0.0, 0.0, 0.0, 0.0], h: 0.0, hs: 0.0, toi: [], pos: s.pos.clone(), team: s.team.clone(), name: s.name.clone() })
+                w.at.insert(s.id.clone(), w.pl.len() - 1)
+                w.pl.len() - 1
+            }
+            let gi = grp_i(s.pos)
+            let hrs = s.toi / 3600.0
+            for k in 0..3 { w.pl[xi].st[k] = w.pl[xi].st[k] * d }
+            w.pl[xi].h = w.pl[xi].h * d
+            let vg = s.g
+            let va = s.a
+            let vp = s.g + s.a
+            w.pl[xi].st[0] = w.pl[xi].st[0] + vg
+            w.pl[xi].st[1] = w.pl[xi].st[1] + va
+            w.pl[xi].st[2] = w.pl[xi].st[2] + vp
+            w.pl[xi].h = w.pl[xi].h + hrs
+            if shots_known {
+                w.pl[xi].st[3] = w.pl[xi].st[3] * d + s.s
+                w.pl[xi].st[4] = w.pl[xi].st[4] * d + s.bs
+                w.pl[xi].hs = w.pl[xi].hs * d + hrs
+            }
+            w.pl[xi].toi.push(s.toi)
+            if w.pl[xi].toi.len() > 8 { let _r = w.pl[xi].toi.remove(0) ?? 0.0 }
+            w.pl[xi].pos = s.pos.clone()
+            w.pl[xi].team = s.team.clone()
+            w.pl[xi].name = s.name.clone()
+            w.lg[gi].st[0] = w.lg[gi].st[0] * ld + vg
+            w.lg[gi].st[1] = w.lg[gi].st[1] * ld + va
+            w.lg[gi].st[2] = w.lg[gi].st[2] * ld + vp
+            w.lg[gi].h = w.lg[gi].h * ld + hrs
+            if shots_known {
+                w.lg[gi].st[3] = w.lg[gi].st[3] * ld + s.s
+                w.lg[gi].st[4] = w.lg[gi].st[4] * ld + s.bs
+                w.lg[gi].hs = w.lg[gi].hs * ld + hrs
+            }
+        }
+        for side in 0..2 {
+            let team = if side == 0 { b.home } else { b.away }
+            let .Some(si) = starter_of(b, team) else { continue }
+            let st = b.goalies[si]
+            let xi = if w.gat.lookup(st.id) is .Some(i) { i } else {
+                w.gl.push(Gx { sv: 0.0, sa: 0.0 })
+                w.gat.insert(st.id.clone(), w.gl.len() - 1)
+                w.gl.len() - 1
+            }
+            let sv = st.sa - st.ga
+            w.gl[xi].sv = w.gl[xi].sv * d + sv
+            w.gl[xi].sa = w.gl[xi].sa * d + st.sa
+            w.lsv = w.lsv * ld + sv
+            w.lsa = w.lsa * ld + st.sa
+        }
+    }
+    w
+}
+
+// ---------- times ----------
+/// Date.parse of the job's ISO forms ("2026-12-31T00:00Z", with seconds and milliseconds or not), in milliseconds.
+pub fn iso_ms(s: str) -> i64 {
+    if s.len() < 16 { return 0 }
+    let days = days_of(s[0..10])
+    let hh = std.num.parse_i64(s[11..13]) ?? 0
+    let mm = std.num.parse_i64(s[14..16]) ?? 0
+    let ss: i64 = 0
+    let ms: i64 = 0
+    if s.len() >= 19 && s[16..17] == ":" {
+        ss = std.num.parse_i64(s[17..19]) ?? 0
+        if s.len() >= 23 && s[19..20] == "." { ms = std.num.parse_i64(s[20..23]) ?? 0 }
+    }
+    ((days * 86400 + hh * 3600 + mm * 60 + ss) * 1000) + ms
+}
+pub fn add_days(date: str, n: i64) -> str { date_str(days_of(date) + n) }
+
+// ---------- the state's games, as props.js reads them ----------
+pub struct PG { id: str, state: str, date: str, start: str, home: str, away: str, frozen: bool, before: str, final_hs: bool }
+pub fn read_pgames(text: str) -> Vec<PG> {
+    let b = std.bytes.of_str(text)
+    let c = std.json.Cursor.new(b.view_of())
+    let out: Vec<PG> = []
+    let arr = (c.opt_field("games") ?? .None) ?? std.json.Cursor.new([])
+    while (arr.next_elem() ?? .None) is .Some(e) {
+        out.push(PG { id: id_text(e, "id") ?? "", state: str_or(e, "state", ""), date: str_or(e, "date", ""), start: str_or(e, "start", ""), home: str_or(e, "home", ""), away: str_or(e, "away", ""),
+            frozen: truthy(e, "frozen"), before: str_or(e, "before", ""), final_hs: opt_num(e, "hs") is .Some(_) })
+    }
+    out
+}
+/// update.js's started(): under way or over, its puck drop passed, or a delay its call was made before.
+pub fn started_job(g: PG, now: i64) -> bool {
+    if g.state != "pre" || g.start.is_empty() || iso_ms(g.start) <= now { return true }
+    g.frozen && !g.before.is_empty() && iso_ms(g.before) <= now && iso_ms(g.start) - iso_ms(g.before) < 12 * 3600000
+}
+
+// ---------- tonight: the projections ----------
+pub struct Proj { gid: str, start: str, home: str, away: str, sk_ids: Vec<str>, sk_mu: Vec<Vec<f64>>, gk_ids: Vec<str>, gk_mu: Vec<f64>, json: str }
+pub struct Projected { games: Vec<Proj>, skipped: u64, json: str }
+
+priv fn track_of(ws: Vec<Walk>, keys: Vec<str>, h: f64, carry: f64) -> u64 {
+    let k = "${js_num(h)}|${js_num(carry)}"
+    for i in 0..keys.len() { if keys[i] == k { return i } }
+    0
+}
+
+priv fn sub(c: std.json.Cursor, k: str) -> Option<std.json.Cursor> {
+    let f = (c.opt_field(k) ?? .None)
+    if f is .Some(v) { if (v.kind() ?? std.json.Kind.Null) is .Object { return .Some(v) } }
+    .None
+}
+priv fn num_field(c: std.json.Cursor, k: str) -> f64 { num_or(c, k, 0.0) }
+
+pub fn project(c: PC, games: Vec<Game>, sg: Vec<PG>, pj_text: str, today: str, now: i64) -> Projected {
+    // the walks, one a decay track (H and carry), in the order props.js meets them
+    let keys: Vec<str> = []
+    let ws: Vec<Walk> = []
+    let hs: Vec<f64> = []
+    let cs: Vec<f64> = []
+    for k in 0..5 { hs.push(c.sk[k].h)
+        cs.push(c.sk[k].carry) }
+    hs.push(c.gk.h)
+    cs.push(c.gk.carry)
+    for i in 0..hs.len() {
+        let key = "${js_num(hs[i])}|${js_num(cs[i])}"
+        let have = false
+        for x in keys { if x == key { have = true } }
+        if !have {
+            keys.push(key)
+            ws.push(walk(games, hs[i], cs[i]))
+        }
+    }
+    let tk: Vec<u64> = []
+    for k in 0..5 { tk.push(track_of(ws, keys, c.sk[k].h, c.sk[k].carry)) }
+    let gt = track_of(ws, keys, c.gk.h, c.gk.carry)
+    let gw = ws[gt]
+    let lgsv = if gw.lsa != 0.0 { gw.lsv / gw.lsa } else { 0.9 }
+    let tomorrow = add_days(today, 1)
+    let cand: Vec<u64> = []
+    let starts: Vec<str> = []
+    for i in 0..sg.len() { if !started_job(sg[i], now) && sg[i].date <= tomorrow {
+        cand.push(i)
+        starts.push(sg[i].start.clone()) } }
+    let ord = stable_order(starts)
+    let pb = std.bytes.of_str(pj_text)
+    let pc = std.json.Cursor.new(pb.view_of())
+    let up = sub(pc, "upcoming")
+    let tms = sub(pc, "teams")
+    let out = Projected { games: [], skipped: 0, json: "" }
+    let gw0 = ws[tk[0]]
+    for oi in ord {
+        let g = sg[cand[oi]]
+        let u: Option<std.json.Cursor> = if up is .Some(uc) { sub(uc, g.id) } else { .None }
+        let .Some(uu) = u else { out.skipped += 1
+            continue }
+        if !has_key(uu, "sh") { out.skipped += 1
+            continue }
+        let row = "{\"start\":${jstr(g.start)},\"date\":${jstr(g.date)},\"home\":${jstr(g.home)},\"away\":${jstr(g.away)},\"inj\":${jstr_or_null(opt_str(uu, "inj"))}"
+        let cx = ""
+        let sides = ""
+        let pr = Proj { gid: g.id.clone(), start: g.start.clone(), home: g.home.clone(), away: g.away.clone(), sk_ids: [], sk_mu: [], gk_ids: [], gk_mu: [], json: "" }
+        for side in 0..2 {
+            let team = if side == 0 { g.home } else { g.away }
+            let xg = num_or(uu, if side == 0 { "lh" } else { "la" }, 0.0)
+            let xs = num_or(uu, if side == 0 { "sh" } else { "sa" }, 0.0)
+            let oxs = num_or(uu, if side == 0 { "sa" } else { "sh" }, 0.0)
+            let cp = c.sk[2]
+            let f = r4(if xg > 0.0 && cp.ctx != 0.0 { std.f64.pow(xg / cp.ctx, cp.e) } else { 1.0 })
+            cx.push("${if side == 0 { "" } else { "," }}${if side == 0 { "\"home\"" } else { "\"away\"" }}:{\"xg\":${js_num(xg)},\"f\":${js_num(f)}}")
+            // the skaters: the lineup players.js lines up, each with a history
+            let sks: Vec<str> = []
+            let pmu: Vec<f64> = []
+            let sids: Vec<str> = []
+            let smus: Vec<Vec<f64>> = []
+            let tc: Option<std.json.Cursor> = if tms is .Some(tt) { sub(tt, team) } else { .None }
+            if tc is .Some(tcc) { if (tcc.opt_field("lineup") ?? .None) is .Some(lu0) { if (lu0.kind() ?? std.json.Kind.Null) is .Array {
+                let lu = lu0
+                while (lu.next_elem() ?? .None) is .Some(p) {
+                    let id = id_text(p, "id") ?? ""
+                    let .Some(bi) = gw0.at.lookup(id) else { continue }
+                    let base = gw0.pl[bi]
+                    let gi = grp_i(base.pos)
+                    let etoi = if base.toi.len() > 0 {
+                        let sm: f64 = 0.0
+                        for t in base.toi { sm = sm + t }
+                        sm / base.toi.len().to_f64() / 60.0
+                    } else if gi == 1 { 17.0 } else { 12.0 }
+                    let o = "{\"id\":${jstr(id)},\"name\":${jstr(base.name)},\"pos\":${jstr(base.pos)},\"toi\":${js_num(std.num.parse_f64(to_fixed(etoi, 1)) ?? 0.0)}"
+                    let mus: Vec<f64> = []
+                    for k in 0..5 {
+                        let w = ws[tk[k]]
+                        let lk = w.lg[gi]
+                        let prior = if is_shot(k) { if lk.hs != 0.0 { lk.st[k] / lk.hs } else { 0.0 } } else { if lk.h != 0.0 { lk.st[k] / lk.h } else { 0.0 } }
+                        let xi = w.at.lookup(id)
+                        let sum = if xi is .Some(q) { w.pl[q].st[k] } else { 0.0 }
+                        let hrs = if xi is .Some(q) { if is_shot(k) { w.pl[q].hs } else { w.pl[q].h } } else { 0.0 }
+                        let ck = c.sk[k]
+                        let rate = (sum + prior * ck.m) / (hrs + ck.m)
+                        let cv = if k < 3 { xg } else if k == 3 { xs } else { oxs }
+                        let cxf = if cv > 0.0 && ck.ctx != 0.0 { std.f64.pow(cv / ck.ctx, ck.e) } else { 1.0 }
+                        let mu = r3(rate * etoi / 60.0 * cxf)
+                        mus.push(mu)
+                        o.push(",${jstr(stats()[k])}:{\"mu\":${js_num(mu)}${dist_json(dist_sk(mu, ck.r), false)}}")
+                    }
+                    o.push("}")
+                    sks.push(o)
+                    pmu.push(mus[2])
+                    sids.push(id.clone())
+                    smus.push(mus)
+                }
+            } } }
+            // most points first, ties to the lower id
+            let ix: Vec<u64> = []
+            for i in 0..sks.len() { ix.push(i) }
+            for i in 1..ix.len() {
+                let j = i
+                while j > 0 && (pmu[ix[j - 1]] < pmu[ix[j]] || (pmu[ix[j - 1]] == pmu[ix[j]] && sids[ix[j]] < sids[ix[j - 1]])) {
+                    ix.swap(j - 1, j)
+                    j -= 1
+                }
+            }
+            let sorted: Vec<str> = []
+            for i in ix {
+                sorted.push(sks[i].clone())
+                pr.sk_ids.push(sids[i].clone())
+                pr.sk_mu.push(smus[i].clone())
+            }
+            // the goalie players.js names
+            let gj = "null"
+            let sc: Option<std.json.Cursor> = sub(uu, if side == 0 { "home" } else { "away" })
+            let gc: Option<std.json.Cursor> = if sc is .Some(x) { sub(x, "goalie") } else { .None }
+            if gc is .Some(gl) { if (opt_str(gl, "id") ?? "") != "" {
+                let gid = opt_str(gl, "id") ?? ""
+                let xi = gw.gat.lookup(gid)
+                let gsv = if xi is .Some(q) { gw.gl[q].sv } else { 0.0 }
+                let gsa = if xi is .Some(q) { gw.gl[q].sa } else { 0.0 }
+                let svp = (gsv + lgsv * c.gk.m) / (gsa + c.gk.m)
+                let xsv = if oxs > 0.0 { oxs } else { c.lg_shots_half }
+                let mu = r3(c.lg_shots_half * std.f64.pow(xsv / c.lg_shots_half, c.gk.e) * svp * c.gk.share)
+                let howv = opt_str(gl, "how")
+                let how = if (howv ?? "") == "" { "null" } else { jstr(howv ?? "") }
+                gj = "{\"id\":${jstr(gid)},\"name\":${raw_of(gl, "name")},\"how\":$how${if xi is .None { ",\"debut\":true" } else { "" }},\"sv\":{\"mu\":${js_num(mu)},\"sd\":${js_num(c.gk.sd)}${dist_json(dist_sv(mu, c.gk.sd), true)}}}"
+                pr.gk_ids.push(gid.clone())
+                pr.gk_mu.push(mu)
+            } }
+            sides.push(",\"${if side == 0 { "homeP" } else { "awayP" }}\":{\"goalie\":$gj,\"skaters\":[${std.text.join(sorted, ",")}]}")
+        }
+        row.push(",\"cx\":{$cx}$sides}")
+        pr.json = row
+        out.games.push(pr)
+    }
+    // the games keyed by id, in JavaScript's order (integer keys ascending)
+    let ids: Vec<str> = []
+    for p in out.games { ids.push(p.gid.clone()) }
+    let parts: Vec<str> = []
+    for i in js_order(ids) { parts.push("${jstr(out.games[i].gid)}:${out.games[i].json}") }
+    out.json = "{${std.text.join(parts, ",")}}"
+    out
+}
+
+// ---------- the shadow ledger ----------
+pub struct Bar { lines: u64, edge: f64, resamples: u64, seed: u64, ci0: f64, ci1: f64, clip: f64 }
+pub struct Line { aid: str, stat: str, l: f64, po: f64, pu: f64, pm: f64, pf: f64, x: f64, json: str }
+pub struct Call {
+    gid: str
+    start: str
+    home: str
+    away: str
+    called_at: str
+    v: str
+    sk: str
+    gk: str
+    frozen: bool
+    frozen_at: str
+    final_raw: str
+    graded_at: str
+    lines: Vec<Line>
+    dirty: bool
+    raw: str
+}
+pub struct Ledger { keys: Vec<str>, vals: Vec<str>, calls: Vec<Call>, bar: Bar, model_sha: str, registered: str, decision: str, verdict: str, decided_at: str, dec_lines: str }
+
+priv fn raw_text(c: std.json.Cursor) -> str {
+    let r = c.raw() catch { _ => { return "null" } }
+    std.text.from_utf8_slice(r) ?? "null"
+}
+priv fn key_text(f: std.json.Field) -> str { std.text.from_utf8_slice(f.key_raw) ?? "" }
+
+priv fn parse_lines(fc: std.json.Cursor) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let .Some(arr0) = (fc.opt_field("lines") ?? .None) else { return out }
+    let arr = arr0
+    while (arr.next_elem() ?? .None) is .Some(l) {
+        out.push(Line { aid: raw_text(l.index(0) ?? std.json.Cursor.new([])), stat: (l.index(1) ?? std.json.Cursor.new([])).as_str() ?? "",
+            l: cell_num(l, 2), po: cell_num(l, 3), pu: cell_num(l, 4), pm: cell_num(l, 5), pf: cell_num(l, 6), x: cell_num(l, 7), json: raw_text(l) })
+    }
+    out
+}
+
+pub fn read_ledger(text: str) -> Ledger {
+    let b = std.bytes.of_str(text)
+    let c = std.json.Cursor.new(b.view_of())
+    let lg = Ledger { keys: [], vals: [], calls: [], bar: Bar { lines: 12000, edge: 0.05, resamples: 10000, seed: 0, ci0: 0.05, ci1: 0.95, clip: 0.000001 }, model_sha: "", registered: "null", decision: "null", verdict: "", decided_at: "", dec_lines: "" }
+    let top = c
+    while (top.next_field() ?? .None) is .Some(f) {
+        let k = key_text(f)
+        if k == "calls" {
+            let cs = f.value
+            while (cs.next_field() ?? .None) is .Some(cf) {
+                let v = cf.value
+                let fin = raw_text((v.opt_field("final") ?? .None) ?? std.json.Cursor.new([]))
+                let has_fin = ((v.opt_field("final") ?? .None) is .Some(fv)) && ((fv.kind() ?? std.json.Kind.Null) is .Object)
+                let fc = if has_fin { (v.opt_field("final") ?? .None) ?? std.json.Cursor.new([]) } else { std.json.Cursor.new([]) }
+                lg.calls.push(Call { gid: key_text(cf), start: str_or(v, "start", ""), home: str_or(v, "home", ""), away: str_or(v, "away", ""), called_at: raw_of(v, "called_at"), v: str_or(v, "v", ""),
+                    sk: raw_of(v, "sk"), gk: raw_of(v, "gk"), frozen: truthy(v, "frozen"), frozen_at: raw_of(v, "frozen_at"), final_raw: if has_fin { fin } else { "null" },
+                    graded_at: if has_fin { str_or(fc, "graded_at", "") } else { "" }, lines: if has_fin { parse_lines(fc) } else { [] }, dirty: false, raw: raw_text(v) })
+            }
+            continue
+        }
+        lg.keys.push(k.clone())
+        lg.vals.push(raw_text(f.value))
+        if k == "bar" {
+            let bc = f.value
+            let ci = (bc.opt_field("ci") ?? .None) ?? std.json.Cursor.new([])
+            lg.bar = Bar { lines: num_or(bc, "lines", 12000.0).to_u64(), edge: num_or(bc, "edge", 0.05), resamples: num_or(bc, "resamples", 10000.0).to_u64(), seed: num_or(bc, "seed", 0.0).to_u64(), ci0: cell_num(ci, 0), ci1: cell_num(ci, 1), clip: num_or(bc, "clip", 0.000001) }
+        }
+        if k == "model" { lg.model_sha = str_or(f.value, "sha", "") }
+        if k == "bar_registered" { lg.registered = raw_text(f.value) }
+        if k == "decision" {
+            lg.decision = raw_text(f.value)
+            if (f.value.kind() ?? std.json.Kind.Null) is .Object {
+                lg.verdict = str_or(f.value, "verdict", "")
+                lg.decided_at = str_or(f.value, "decided_at", "")
+                lg.dec_lines = raw_of(f.value, "lines")
+            }
+        }
+    }
+    lg
+}
+
+// the bootstrap's generator (mulberry32), in 32-bit words
+pub struct Rng { a: u64 }
+priv fn imul(x: u64, y: u64) -> u64 { (x * y) & 4294967295 }
+pub fn Rng.next(mut r: Rng) -> f64 {
+    let m: u64 = 4294967295
+    r.a = (r.a + 1831565813) & m
+    let t = r.a
+    t = imul(t ^ (t >> 15), t | 1)
+    t = t ^ ((t + imul(t ^ (t >> 7), t | 61)) & m)
+    ((t ^ (t >> 14)) & m).to_f64() / 4294967296.0
+}
+
+priv fn sort_f64(mut a: Vec<f64>) {
+    let n = a.len()
+    let b: Vec<f64> = Vec.filled(n, 0.0)
+    let w: u64 = 1
+    while w < n {
+        let lo: u64 = 0
+        while lo < n {
+            let mid = std.num.min(lo + w, n)
+            let hi = std.num.min(lo + 2 * w, n)
+            let i = lo
+            let j = mid
+            let k = lo
+            while k < hi {
+                if i < mid && (j >= hi || !(a[j] < a[i])) {
+                    b[k] = a[i]
+                    i += 1
+                } else {
+                    b[k] = a[j]
+                    j += 1
+                }
+                k += 1
+            }
+            lo += 2 * w
+        }
+        for q in 0..n { a[q] = b[q] }
+        w *= 2
+    }
+}
+
+/// The paired cluster bootstrap's interval of the mean difference, resampling games.
+pub fn boot_ci(sums: Vec<f64>, ns: Vec<f64>, bar: Bar) -> str {
+    let nn = bar.resamples
+    let r = Rng { a: bar.seed & 4294967295 }
+    let means: Vec<f64> = []
+    let kl = sums.len()
+    for _ in 0..nn {
+        let s: f64 = 0.0
+        let n: f64 = 0.0
+        for _ in 0..kl {
+            let j = std.f64.floor(r.next() * kl.to_f64()).to_u64()
+            s = s + sums[j]
+            n = n + ns[j]
+        }
+        means.push(s / n)
+    }
+    sort_f64(mut means)
+    let i0 = std.f64.floor(bar.ci0 * nn.to_f64()).to_u64()
+    let i1 = std.f64.floor(bar.ci1 * nn.to_f64()).to_u64()
+    "[${js_num(r6(means[i0]))},${js_num(r6(means[i1]))}]"
+}
+
+priv fn ll_of(p: f64, y: f64, c: f64) -> f64 {
+    let q = std.f64.min(1.0 - c, std.f64.max(c, p))
+    -(if y != 0.0 { std.f64.ln(q) } else { std.f64.ln(1.0 - q) })
+}
+
+pub struct Row { gid: str, ln: Line }
+pub struct Scores { json: str, model: str, market: str, bets_short: str, lm: f64, lf: f64, bm: f64, bf: f64, n: f64, bn: u64, bwon: u64, bunits: f64, ci_ll1: f64, ci_br1: f64, ll_ci: str, br_ci: str }
+
+priv fn ci_hi(s: str) -> f64 {
+    let c = s.find(",") ?? 0
+    std.num.parse_f64(s[c + 1..s.len() - 1]) ?? 0.0
+}
+
+pub fn scores(rows: Vec<Row>, bar: Bar) -> Scores {
+    let gids: Vec<str> = []
+    let at: Map<str, u64> = Map.new()
+    let sll: Vec<f64> = []
+    let sbr: Vec<f64> = []
+    let cnt: Vec<f64> = []
+    let lm: f64 = 0.0
+    let lf: f64 = 0.0
+    let bm: f64 = 0.0
+    let bf: f64 = 0.0
+    let over: f64 = 0.0
+    let sm: f64 = 0.0
+    let sf: f64 = 0.0
+    let bn: Vec<u64> = [0, 0, 0]
+    let bw: Vec<u64> = [0, 0, 0]
+    let bu: Vec<f64> = [0.0, 0.0, 0.0]
+    // per game: the differences, summed in the order they came (bootCI's reduce)
+    let dll: Vec<Vec<f64>> = []
+    let dbr: Vec<Vec<f64>> = []
+    for row in rows {
+        let l = row.ln
+        let y = if l.x > l.l { 1.0 } else { 0.0 }
+        let pm = l.pm
+        let pf = l.pf
+        let dl = ll_of(pm, y, bar.clip) - ll_of(pf, y, bar.clip)
+        let db = (pm - y) * (pm - y) - (pf - y) * (pf - y)
+        lm = lm + ll_of(pm, y, bar.clip)
+        lf = lf + ll_of(pf, y, bar.clip)
+        bm = bm + (pm - y) * (pm - y)
+        bf = bf + (pf - y) * (pf - y)
+        over = over + y
+        sm = sm + pm
+        sf = sf + pf
+        let gi = if at.lookup(row.gid) is .Some(i) { i } else {
+            gids.push(row.gid.clone())
+            at.insert(row.gid.clone(), gids.len() - 1)
+            dll.push([])
+            dbr.push([])
+            gids.len() - 1
+        }
+        dll[gi].push(dl)
+        dbr[gi].push(db)
+        // the flat bet: the Over first
+        let isover = l.x > l.l
+        let side: u64 = 0
+        let units: f64 = 0.0
+        if pm - implied(l.po) >= bar.edge {
+            side = 1
+            units = if isover { payout(l.po) } else { -1.0 }
+        } else if (1.0 - pm) - implied(l.pu) >= bar.edge {
+            side = 2
+            units = if isover { -1.0 } else { payout(l.pu) }
+        }
+        if side != 0 {
+            bn[0] += 1
+            bn[side] += 1
+            bu[0] = bu[0] + units
+            bu[side] = bu[side] + units
+            if units > 0.0 {
+                bw[0] += 1
+                bw[side] += 1
+            }
+        }
+    }
+    for i in 0..gids.len() {
+        let a: f64 = 0.0
+        for v in dll[i] { a = a + v }
+        sll.push(a)
+        let b: f64 = 0.0
+        for v in dbr[i] { b = b + v }
+        sbr.push(b)
+        cnt.push(dll[i].len().to_f64())
+    }
+    let n = rows.len().to_f64()
+    let u0 = r4(bu[0])
+    let model = "{\"logloss\":${js_num(r6(lm / n))},\"brier\":${js_num(r6(bm / n))},\"mean\":${js_num(r4(sm / n))}}"
+    let market = "{\"logloss\":${js_num(r6(lf / n))},\"brier\":${js_num(r6(bf / n))},\"mean\":${js_num(r4(sf / n))}}"
+    let llci = boot_ci(sll, cnt, bar)
+    let brci = boot_ci(sbr, cnt, bar)
+    let bets = "{\"n\":${bn[0]},\"won\":${bw[0]},\"units\":${js_num(u0)},\"over\":{\"n\":${bn[1]},\"won\":${bw[1]},\"units\":${js_num(r4(bu[1]))}},\"under\":{\"n\":${bn[2]},\"won\":${bw[2]},\"units\":${js_num(r4(bu[2]))}}}"
+    let json = "{\"lines\":${rows.len()},\"games\":${gids.len()},\"over\":${js_num(r4(over / n))},\"model\":$model,\"market\":$market,\"logloss_diff\":${js_num(r6((lm - lf) / n))},\"logloss_diff_ci90\":$llci,\"brier_diff\":${js_num(r6((bm - bf) / n))},\"brier_diff_ci90\":$brci,\"bets\":$bets}"
+    Scores { json, model, market, bets_short: "{\"n\":${bn[0]},\"won\":${bw[0]},\"units\":${js_num(u0)}}", lm: r6(lm / n), lf: r6(lf / n), bm: r6(bm / n), bf: r6(bf / n), n, bn: bn[0], bwon: bw[0], bunits: u0, ci_ll1: ci_hi(llci), ci_br1: ci_hi(brci), ll_ci: llci, br_ci: brci }
+}
+
+priv fn call_before(a: Call, b: Call) -> bool {
+    if a.graded_at != b.graded_at { return a.graded_at < b.graded_at }
+    if a.start != b.start { return a.start < b.start }
+    a.gid < b.gid
+}
+
+/// Every graded line the bar counts, in the bar's order.
+pub fn compared(lg: Ledger) -> Vec<Row> {
+    let ix: Vec<u64> = []
+    for i in 0..lg.calls.len() { if lg.calls[i].final_raw != "null" && lg.calls[i].v == lg.model_sha { ix.push(i) } }
+    for i in 1..ix.len() {
+        let j = i
+        while j > 0 && call_before(lg.calls[ix[j]], lg.calls[ix[j - 1]]) {
+            ix.swap(j - 1, j)
+            j -= 1
+        }
+    }
+    let out: Vec<Row> = []
+    for i in ix { for l in lg.calls[i].lines { if l.x != l.l { out.push(Row { gid: lg.calls[i].gid.clone(), ln: Line { aid: l.aid.clone(), stat: l.stat.clone(), l: l.l, po: l.po, pu: l.pu, pm: l.pm, pf: l.pf, x: l.x, json: "" } }) } } }
+    out
+}
+
+pub fn call_json(c: Call) -> str {
+    if !c.dirty { return c.raw.clone() }
+    "{\"start\":${jstr(c.start)},\"home\":${jstr(c.home)},\"away\":${jstr(c.away)},\"called_at\":${c.called_at},\"v\":${jstr(c.v)},\"sk\":${c.sk},\"gk\":${c.gk},\"frozen\":${if c.frozen { "true" } else { "false" }},\"frozen_at\":${c.frozen_at},\"final\":${c.final_raw}}"
+}
+
+pub fn ledger_text(lg: Ledger, run_at: str) -> str {
+    let s = "{\n"
+    let hl: Vec<str> = []
+    for i in 0..lg.keys.len() {
+        let v = if lg.keys[i] == "run_at" { run_at.clone() } else { lg.vals[i].clone() }
+        hl.push(" ${jstr(lg.keys[i])}: $v,")
+    }
+    s.push(std.text.join(hl, "\n"))
+    s.push("\n \"calls\": {\n")
+    let ids: Vec<str> = []
+    for c in lg.calls { ids.push(c.gid.clone()) }
+    let cl: Vec<str> = []
+    for i in js_order(ids) { cl.push("  ${jstr(lg.calls[i].gid)}: ${call_json(lg.calls[i])}") }
+    s.push(std.text.join(cl, ",\n"))
+    if !cl.is_empty() { s.push("\n") }
+    s.push(" }\n}\n")
+    s
+}
+
+pub fn Ledger.set(mut lg: Ledger, k: str, v: str) {
+    for i in 0..lg.keys.len() { if lg.keys[i] == k {
+        lg.vals[i] = v.clone()
+        return } }
+}
+
+// ---------- the record of closing props, and grading ----------
+pub struct RecG { status: str, main: Vec<std.json.Cursor>, text: str }
+
+/// The record's line for a game: the last one written for it, in the files' order.
+pub fn record_of(data: str, gid: str) -> Option<str> needs { std.sys.Fs } {
+    let names = std.sys.Fs.list(data) ?? []
+    let fs: Vec<str> = []
+    for e in names {
+        let n = e.name
+        if n.len() == 16 && n.starts_with("props_") && n.ends_with(".jsonl") && digits_only(n[6..10]) { fs.push(n.clone()) }
+    }
+    let ord = stable_order(fs)
+    let found: Option<str> = .None
+    let key = "\"id\":${jstr(gid)}"
+    for i in ord {
+        let t = read(std.path.join(data, fs[i]))
+        for l in t.split("\n") {
+            if l.is_empty() || !l.contains(key) { continue }
+            let b = std.bytes.of_str(l)
+            let c = std.json.Cursor.new(b.view_of())
+            if (id_text(c, "id") ?? "") == gid { found = .Some(l.clone()) }
+        }
+    }
+    found
+}
+
+priv fn mu_of(c: Call, aid_key: str, stat: str) -> Option<f64> {
+    let ss = stats()
+    if stat == "sv" {
+        let b = std.bytes.of_str(c.gk)
+        let gc = std.json.Cursor.new(b.view_of())
+        return opt_num(gc, aid_key)
+    }
+    let idx: Option<u64> = .None
+    for i in 0..ss.len() { if ss[i] == stat { idx = .Some(i) } }
+    let b = std.bytes.of_str(c.sk)
+    let sc = std.json.Cursor.new(b.view_of())
+    let .Some(f) = (sc.opt_field(aid_key) ?? .None) else { return .None }
+    if !((f.kind() ?? std.json.Kind.Null) is .Array) { return .None }
+    let .Some(i) = idx else { return .None }
+    let v = f.index(i) catch { _ => { return .None } }
+    if (v.kind() ?? std.json.Kind.Null) is .Number { return .Some(v.as_f64() ?? 0.0) }
+    .None
+}
+
+/// gradeCall(): every main line of the record on a player the call projects and who played.
+pub fn grade_call(c: Call, rec: str, box_: Game, pc: PC, now: str) -> str {
+    let b = std.bytes.of_str(rec)
+    let rc = std.json.Cursor.new(b.view_of())
+    let lines: Vec<str> = []
+    let voided: u64 = 0
+    let unprojected: u64 = 0
+    if (rc.opt_field("main") ?? .None) is .Some(m0) { if (m0.kind() ?? std.json.Kind.Null) is .Array {
+        let m = m0
+        while (m.next_elem() ?? .None) is .Some(l) {
+            let aidc = l.index(0) ?? std.json.Cursor.new([])
+            let aid_raw = raw_text(aidc)
+            let aid = if (aidc.kind() ?? std.json.Kind.Null) is .Str { aidc.as_str() ?? "" } else { aid_raw.clone() }
+            let stat = (l.index(1) ?? std.json.Cursor.new([])).as_str() ?? ""
+            let ll = cell_num(l, 2)
+            let po = cell_num(l, 3)
+            let pu = cell_num(l, 4)
+            let .Some(mu) = mu_of(c, aid, stat) else { unprojected += 1
+                continue }
+            let x: f64 = 0.0
+            let ok = false
+            if stat == "sv" {
+                for g in box_.goalies { if g.id == aid && g.toi > 0.0 {
+                    x = g.sa - g.ga
+                    ok = true } }
+            } else {
+                for s in box_.skaters { if s.id == aid && s.toi > 0.0 {
+                    if stat == "pts" { x = s.g + s.a
+                        ok = true }
+                    else if stat == "g" { x = s.g
+                        ok = s.has_g }
+                    else if stat == "a" { x = s.a
+                        ok = s.has_a }
+                    else if stat == "s" { x = s.s
+                        ok = s.has_s }
+                    else if stat == "bs" { x = s.bs
+                        ok = s.has_bs }
+                } }
+            }
+            if !ok { voided += 1
+                continue }
+            let pm = r4(p_over(dist_of(stat, mu, pc), ll))
+            let pf = r4(1.0 - implied(pu))
+            lines.push("[$aid_raw,${jstr(stat)},${js_num(ll)},${js_num(po)},${js_num(pu)},${js_num(pm)},${js_num(pf)},${js_num(x)}]")
+        }
+    } }
+    "{\"graded_at\":${jstr(now)},\"lines\":[${std.text.join(lines, ",")}],\"voided\":$voided,\"unprojected\":$unprojected}"
+}
+
+// ---------- the run ----------
+priv fn clock_hms(secs: i64) -> str {
+    let r = secs % 86400
+    "${pad2h(r / 3600)}:${pad2h((r % 3600) / 60)}:${pad2h(r % 60)}"
+}
+priv fn pad2h(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+priv fn say(m: str) needs { std.sys.Stdio, std.sys.Clock } {
+    let secs = std.sys.Clock.wall().ns / 1000000000
+    std.sys.Stdio.write_out("${clock_hms(secs)} $m\n") catch { _ => {} }
+}
+
+priv fn sk_json(ids: Vec<str>, mus: Vec<Vec<f64>>) -> str {
+    let parts: Vec<str> = []
+    for i in js_order(ids) {
+        let xs: Vec<str> = []
+        for v in mus[i] { xs.push(js_num(v)) }
+        parts.push("${jstr(ids[i])}:[${std.text.join(xs, ",")}]")
+    }
+    "{${std.text.join(parts, ",")}}"
+}
+priv fn gk_json(ids: Vec<str>, mus: Vec<f64>) -> str {
+    let parts: Vec<str> = []
+    for i in js_order(ids) { parts.push("${jstr(ids[i])}:${js_num(mus[i])}") }
+    "{${std.text.join(parts, ",")}}"
+}
+
+pub fn props_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    let root = std.sys.Env.var("NHL_ROOT") ?? "."
+    let data = std.sys.Env.var("NHL_DATA") ?? std.path.join(root, "data")
+    let state_f = std.sys.Env.var("NHL_STATE") ?? std.path.join(root, "state.json")
+    let core_f = std.sys.Env.var("NHL_PROPS_CORE") ?? std.path.join(data, "props.core.json")
+    let ledger_f = std.path.join(data, "props_ledger.json")
+    let wall = std.sys.Clock.wall().ns / 1000000000
+    let now_s = if std.sys.Env.var("NHL_NOW") is .Some(n) { n } else if std.sys.Env.var("NHL_TODAY") is .Some(t) { "${t}T12:00Z" } else { iso_minute(wall) }
+    let now = iso_ms(now_s)
+    let today = std.sys.Env.var("NHL_TODAY") ?? et_today(now / 1000)
+    let t0 = std.sys.Clock.now()
+    let pmt = read(std.path.join(data, "props_model.json"))
+    if pmt.is_empty() {
+        say("no data/props_model.json: run node tools/props.js fit; no projections this run")
+        return 0
+    }
+    let pmb = std.bytes.of_str(pmt)
+    let pmc = std.json.Cursor.new(pmb.view_of())
+    let c = read_pc(pmc.field("params") ?? std.json.Cursor.new([]))
+    let sha = str_or(pmc, "sha", "")
+    let pj_f = std.path.join(data, "players.json")
+    if !(std.sys.Fs.exists(state_f) ?? false) || !(std.sys.Fs.exists(pj_f) ?? false) {
+        say("no state or players.json: no projections this run")
+        return 0
+    }
+    let mt = read(std.path.join(data, "model.json"))
+    let mb = std.bytes.of_str(mt)
+    let mc = std.json.Cursor.new(mb.view_of())
+    let mp = mc.field("params") ?? std.json.Cursor.new([])
+    let ep = EloP { k: num_or(mp, "K", 8.0), carry: num_or(mp, "carry", 0.7), hfa: num_or(mp, "hfa", 40.0), b2b: num_or(mp, "b2b", 20.0), rest: num_or(mp, "rest", 10.0), ot: num_or(mp, "ot", 0.6), mov: !((opt_bool(mp, "mov") ?? true) == false) }
+    let st_text = read(state_f)
+    let bx = load_games(data, load_state(state_f), ep, num_or(mc, "pull", 0.0))
+    let t1 = std.sys.Clock.now()
+    let sg = read_pgames(st_text)
+    let pr = project(c, bx.games, sg, read(pj_f), today, now)
+    let t2 = std.sys.Clock.now()
+    // the ledger: freeze what has started, grade what is final, a call for every game projected
+    if !(std.sys.Fs.exists(ledger_f) ?? false) {
+        std.sys.Stdio.eprintln("no data/props_ledger.json: starting a ledger is not ported (run node tools/props.js once)")
+        return 1
+    }
+    let prev_text = read(ledger_f)
+    let lg = read_ledger(prev_text)
+    let bar_raw = ""
+    for i in 0..lg.keys.len() { if lg.keys[i] == "bar" { bar_raw = lg.vals[i].clone() } }
+    if bar_raw != BAR_TEXT {
+        std.sys.Stdio.eprintln("the bar in data/props_ledger.json is not the one registered (BAR in props.js): nothing written")
+        return 1
+    }
+    let lmodel = ""
+    for i in 0..lg.keys.len() { if lg.keys[i] == "model" { lmodel = lg.vals[i].clone() } }
+    let lmb = std.bytes.of_str(lmodel)
+    let lmc = std.json.Cursor.new(lmb.view_of())
+    let lpc = read_pc((lmc.opt_field("params") ?? .None) ?? std.json.Cursor.new([]))
+    let by_id: Map<str, u64> = Map.new()
+    for i in 0..sg.len() { by_id.insert(sg[i].id.clone(), i) }
+    let boxes: Map<str, u64> = Map.new()
+    for i in 0..bx.games.len() { boxes.insert(bx.games[i].id.clone(), i) }
+    let made: u64 = 0
+    let rewritten: u64 = 0
+    let frozen: u64 = 0
+    let graded: u64 = 0
+    let dropped: u64 = 0
+    let keep: Vec<bool> = []
+    for ci in 0..lg.calls.len() {
+        keep.push(true)
+        let gid = lg.calls[ci].gid.clone()
+        let gi = by_id.lookup(gid)
+        if !lg.calls[ci].frozen {
+            let started_now = now >= iso_ms(lg.calls[ci].start) || (if gi is .Some(i) { started_job(sg[i], now) } else { false })
+            if started_now {
+                lg.calls[ci].frozen = true
+                lg.calls[ci].frozen_at = jstr(now_s)
+                lg.calls[ci].dirty = true
+                frozen += 1
+            } else if gi is .None {
+                keep[ci] = false
+                dropped += 1
+                continue
+            }
+        }
+        if lg.calls[ci].frozen && lg.calls[ci].final_raw == "null" { if gi is .Some(i) { if sg[i].state == "final" { if boxes.lookup(gid) is .Some(bi) {
+            let r = record_of(data, gid)
+            if r is .Some(rt) {
+                let rb = std.bytes.of_str(rt)
+                let rc = std.json.Cursor.new(rb.view_of())
+                let status = num_or(rc, "status", 0.0)
+                let fin = ""
+                if status == 200.0 { fin = grade_call(lg.calls[ci], rt, bx.games[bi], if lg.model_sha == lg.calls[ci].v { lpc } else { c }, now_s) }
+                else if status == 404.0 { fin = "{\"graded_at\":${jstr(now_s)},\"lines\":[],\"voided\":0,\"unprojected\":0,\"none\":true}" }
+                if !fin.is_empty() {
+                    let fb = std.bytes.of_str(fin)
+                    let fc = std.json.Cursor.new(fb.view_of())
+                    lg.calls[ci].final_raw = fin.clone()
+                    lg.calls[ci].graded_at = now_s.clone()
+                    lg.calls[ci].lines = parse_lines(fc)
+                    lg.calls[ci].dirty = true
+                    graded += 1
+                }
+            }
+        } } } }
+    }
+    // the verdict, once, by the ledger's own bar
+    if lg.decision == "null" {
+        let rows = compared(lg)
+        if rows.len() >= lg.bar.lines {
+            let sample: Vec<Row> = []
+            for i in 0..lg.bar.lines { sample.push(Row { gid: rows[i].gid.clone(), ln: rows[i].ln.clone_line() }) }
+            let sc = scores(sample, lg.bar)
+            let pass = sc.ci_ll1 < 0.0 && sc.ci_br1 < 0.0 && sc.bn > 0 && sc.bunits > 0.0
+            lg.verdict = if pass { "PASS" } else { "FAIL" }
+            lg.decided_at = now_s.clone()
+            lg.dec_lines = "${lg.bar.lines}"
+            lg.decision = "{\"verdict\":${jstr(lg.verdict)},\"decided_at\":${jstr(now_s)},\"lines\":${lg.bar.lines},\"scores\":${sc.json},\"last\":${jstr(sample[sample.len() - 1].gid)}}"
+            lg.set("decision", lg.decision)
+        }
+    }
+    let stopped = lg.verdict == "FAIL"
+    let registered = lg.model_sha == sha
+    if !registered { say("the props model's constants ($sha) are not the ones the ledger registered (${lg.model_sha}): the ledger makes no new calls") }
+    if stopped {
+        for ci in 0..lg.calls.len() { if keep[ci] && !lg.calls[ci].frozen {
+            keep[ci] = false
+            dropped += 1 } }
+    }
+    let kept: Vec<Call> = []
+    for ci in 0..lg.calls.len() { if keep[ci] { kept.push(lg.calls[ci].clone_call()) } }
+    lg.calls = kept
+    if !stopped && registered {
+        for p in pr.games {
+            let nc = Call { gid: p.gid.clone(), start: p.start.clone(), home: p.home.clone(), away: p.away.clone(), called_at: jstr(now_s), v: sha.clone(), sk: sk_json(p.sk_ids, p.sk_mu), gk: gk_json(p.gk_ids, p.gk_mu),
+                frozen: false, frozen_at: "null", final_raw: "null", graded_at: "", lines: [], dirty: true, raw: "" }
+            let at: Option<u64> = .None
+            for i in 0..lg.calls.len() { if lg.calls[i].gid == p.gid { at = .Some(i) } }
+            if at is .Some(i) {
+                let o = lg.calls[i]
+                if o.frozen { continue }
+                if o.start != nc.start || o.home != nc.home || o.away != nc.away || o.v != nc.v || o.sk != nc.sk || o.gk != nc.gk {
+                    lg.calls[i] = nc
+                    rewritten += 1
+                }
+            } else {
+                lg.calls.push(nc)
+                made += 1
+            }
+        }
+    }
+    // the summary
+    let rows = compared(lg)
+    let to_come: u64 = 0
+    let awaiting: u64 = 0
+    let gg: u64 = 0
+    let gl: u64 = 0
+    let other: u64 = 0
+    for k in lg.calls {
+        if !k.frozen { to_come += 1 }
+        if k.frozen && k.final_raw == "null" { awaiting += 1 }
+        if k.final_raw != "null" {
+            gg += 1
+            gl += k.lines.len()
+            if k.v != lg.model_sha { other += k.lines.len() }
+        }
+    }
+    let sc: Option<Scores> = if rows.is_empty() { .None } else { .Some(scores(rows, lg.bar)) }
+    let standing = if lg.decision != "null" { "decided at ${lg.dec_lines} graded lines on ${lg.decided_at}: ${lg.verdict}" } else { "${std.num.min(rows.len(), lg.bar.lines)} of ${lg.bar.lines} graded lines toward the verdict; the bar is judged at ${lg.bar.lines}, not before" }
+    let sc_json = if sc is .Some(x) { x.json.clone() } else { "null" }
+    let summary = "{\"calls\":${lg.calls.len()},\"to_come\":$to_come,\"frozen_awaiting_final\":$awaiting,\"graded_games\":$gg,\"graded_lines\":$gl,\"other_model_lines\":$other,\"compared\":${rows.len()},\"scores\":$sc_json,\"standing\":${jstr(standing)}}"
+    lg.set("summary", summary)
+    let prev_run = ""
+    for i in 0..lg.keys.len() { if lg.keys[i] == "run_at" { prev_run = lg.vals[i].clone() } }
+    let changed = ledger_text(lg, prev_run) != prev_text
+    if changed {
+        let txt = ledger_text(lg, jstr(now_s))
+        let part = "$ledger_f.part"
+        let _w = std.sys.Fs.write(part, std.bytes.of_str(txt)) catch { _ => { return 1 } }
+        let _r = std.sys.Fs.rename(part, ledger_f) catch { _ => { return 1 } }
+    }
+    let t3 = std.sys.Clock.now()
+    say("ledger: ${lg.calls.len()} calls ($to_come to come, $awaiting frozen awaiting a final, $gg graded games, $gl lines) | this run: $made made, $rewritten rewritten, $frozen frozen, $graded graded, $dropped dropped | ${if changed { "written" } else { "unchanged" }}")
+    let tail = if sc is .Some(x) { " | log loss model ${to_fixed(x.lm, 4)} vs DraftKings ${to_fixed(x.lf, 4)}, Brier ${to_fixed(x.bm, 4)} vs ${to_fixed(x.bf, 4)}, flat bets ${x.bwon}-${x.bn - x.bwon} ${if x.bunits >= 0.0 { "+" } else { "" }}${js_num(x.bunits)} units" } else { "" }
+    say("where it stands: $standing$tail")
+    // what update.js puts in the state, all but ESPN's reads (record, dk), which the JavaScript adds
+    let rs: Vec<str> = []
+    let ss = stats()
+    for k in 0..5 { rs.push("${jstr(ss[k])}:${if c.sk[k].r is .Some(r) { js_num(r) } else { "null" }}") }
+    let rep = (pmc.opt_field("report") ?? .None)
+    let fair_c: Option<std.json.Cursor> = if rep is .Some(r0) { sub(r0, "fair") } else { .None }
+    let fyes = if fair_c is .Some(f) { raw_of(f, "yes") } else { "null" }
+    let ffrom = if fair_c is .Some(f) { raw_of(f, "from") } else { "null" }
+    let ledger_out = "{\"of\":${lg.bar.lines},\"compared\":${rows.len()},\"graded_games\":$gg,\"standing\":${jstr(standing)},\"decision\":${if lg.verdict.is_empty() { "null" } else { jstr(lg.verdict) }},\"model\":${if sc is .Some(x) { x.model.clone() } else { "null" }},\"market\":${if sc is .Some(x) { x.market.clone() } else { "null" }},\"bets\":${if sc is .Some(x) { x.bets_short.clone() } else { "null" }},\"registered\":${lg.registered}}"
+    let out = "{\"v\":1,\"label\":\"on trial\",\"generated\":${jstr(now_s)},\"model\":{\"sha\":${jstr(sha)},\"fitted\":${raw_of(pmc, "fitted")},\"through\":${raw_of(pmc, "through")},\"warm\":${raw_of(pmc, "warm")}},\"params\":{\"r\":{${std.text.join(rs, ",")}},\"svSd\":${js_num(c.gk.sd)}},\"fair\":{\"main\":\"over\",\"yes\":$fyes,\"yesFrom\":$ffrom},\"ledger\":$ledger_out,\"record\":null,\"games\":${pr.json},\"skipped\":${pr.skipped},\"mm\":{\"v\":1,\"stat\":\"pts\",\"line\":0.5,\"list\":0.015,\"tag\":0.035,\"club\":3,\"ctx\":${js_num(c.sk[2].ctx)}}}"
+    let _o = std.sys.Fs.write(core_f, std.bytes.of_str(out)) catch { _ => { return 1 } }
+    std.sys.Stdio.eprintln("props (Blood) ms: load ${(t1 - t0) / 1000000}, walks and projections ${(t2 - t1) / 1000000}, ledger ${(t3 - t2) / 1000000}")
+    0
+}
+
+pub fn Line.clone_line(l: Line) -> Line { Line { aid: l.aid.clone(), stat: l.stat.clone(), l: l.l, po: l.po, pu: l.pu, pm: l.pm, pf: l.pf, x: l.x, json: l.json.clone() } }
+pub fn Call.clone_call(c: Call) -> Call {
+    let ls: Vec<Line> = []
+    for l in c.lines { ls.push(l.clone_line()) }
+    Call { gid: c.gid.clone(), start: c.start.clone(), home: c.home.clone(), away: c.away.clone(), called_at: c.called_at.clone(), v: c.v.clone(), sk: c.sk.clone(), gk: c.gk.clone(), frozen: c.frozen, frozen_at: c.frozen_at.clone(), final_raw: c.final_raw.clone(), graded_at: c.graded_at.clone(), lines: ls, dirty: c.dirty, raw: c.raw.clone() }
+}

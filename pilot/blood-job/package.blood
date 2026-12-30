@@ -1,5 +1,5 @@
 Package {
-    name: "pjport"
+    name: "nhljob"
     version: "0.1.0"
     entry: "pjport.main"
 }

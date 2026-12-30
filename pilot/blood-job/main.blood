@@ -7,8 +7,8 @@ namespace pjport
 const WARM: i64 = 2022
 const FIT_TO: i64 = 2025
 
-pub struct Sk { id: str, name: str, pos: str, team: str, toi: f64 }
-pub struct Gk { id: str, name: str, team: str, toi: f64, sa: f64, ga: f64 }
+pub struct Sk { id: str, name: str, pos: str, team: str, toi: f64, g: f64, a: f64, s: f64, bs: f64, has_g: bool, has_a: bool, has_s: bool, has_bs: bool }
+pub struct Gk { id: str, name: str, team: str, toi: f64, sa: f64, ga: f64, st: bool }
 pub struct Game {
     id: str
     season: i64
@@ -67,9 +67,9 @@ pub fn stable_order(keys: Vec<str>) -> Vec<u64> {
 }
 
 // ---------- the data ----------
-priv fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+pub fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
 
-priv fn id_text(c: std.json.Cursor, key: str) -> Option<str> {
+pub fn id_text(c: std.json.Cursor, key: str) -> Option<str> {
     let f = (c.opt_field(key) ?? .None)
     if f is .Some(v) {
         let k = v.kind() catch { _ => std.json.Kind.Null }
@@ -92,12 +92,13 @@ priv fn parse_box(line: str, res: Map<str, Res>) -> Option<Game> fails { std.jso
     let sks: Vec<Sk> = []
     let arr = c.field("skaters")?
     while arr.next_elem()? is .Some(e) {
-        sks.push(Sk { id: id_text(e, "id") ?? "", name: str_or(e, "name", ""), pos: str_or(e, "pos", ""), team: str_or(e, "team", ""), toi: num_or(e, "toi", 0.0) })
+        sks.push(Sk { id: id_text(e, "id") ?? "", name: str_or(e, "name", ""), pos: str_or(e, "pos", ""), team: str_or(e, "team", ""), toi: num_or(e, "toi", 0.0),
+            g: num_or(e, "g", 0.0), a: num_or(e, "a", 0.0), s: num_or(e, "s", 0.0), bs: num_or(e, "bs", 0.0), has_g: has_key(e, "g"), has_a: has_key(e, "a"), has_s: has_key(e, "s"), has_bs: has_key(e, "bs") })
     }
     let gks: Vec<Gk> = []
     let ga = c.field("goalies")?
     while ga.next_elem()? is .Some(e) {
-        gks.push(Gk { id: id_text(e, "id") ?? "", name: str_or(e, "name", ""), team: str_or(e, "team", ""), toi: num_or(e, "toi", 0.0), sa: num_or(e, "sa", 0.0), ga: num_or(e, "ga", 0.0) })
+        gks.push(Gk { id: id_text(e, "id") ?? "", name: str_or(e, "name", ""), team: str_or(e, "team", ""), toi: num_or(e, "toi", 0.0), sa: num_or(e, "sa", 0.0), ga: num_or(e, "ga", 0.0), st: truthy(e, "st") })
     }
     .Some(Game { id, season: r.season, date: str_or(c, "date", ""), home: str_or(c, "home", ""), away: str_or(c, "away", ""), hs: r.hs, as_: r.as_, periods: r.periods, neutral: r.neutral, skaters: sks, goalies: gks })
 }
@@ -530,7 +531,7 @@ pub fn Inj.club(inj: Inj, code: str) -> Option<u64> {
     .None
 }
 
-priv fn digits_only(s: str) -> bool {
+pub fn digits_only(s: str) -> bool {
     if s.is_empty() { return false }
     for i in 0..s.len() { let c = s.byte(i)
         if c < '0' || c > '9' { return false } }
@@ -1004,7 +1005,7 @@ priv fn civil(days: i64) -> (i64, i64, i64) {
     (y, m, d)
 }
 priv fn pad2(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
-priv fn date_str(days: i64) -> str { let c = civil(days)
+pub fn date_str(days: i64) -> str { let c = civil(days)
     "${c.0}-${pad2(c.1)}-${pad2(c.2)}" }
 priv fn nth_sunday(y: i64, m: i64, n: i64) -> i64 {
     let first = days_of("$y-${pad2(m)}-01")
@@ -1012,7 +1013,7 @@ priv fn nth_sunday(y: i64, m: i64, n: i64) -> i64 {
     let wd2 = if wd < 0 { wd + 7 } else { wd }
     first + (7 - wd2) % 7 + 7 * (n - 1)
 }
-priv fn et_today(secs: i64) -> str {
+pub fn et_today(secs: i64) -> str {
     let days = if secs >= 0 { secs / 86400 } else { (secs - 86399) / 86400 }
     let y = civil(days).0
     let start = nth_sunday(y, 3, 2) * 86400 + 7 * 3600
@@ -1021,13 +1022,13 @@ priv fn et_today(secs: i64) -> str {
     let l = secs - off
     date_str(if l >= 0 { l / 86400 } else { (l - 86399) / 86400 })
 }
-priv fn iso_minute(secs: i64) -> str {
+pub fn iso_minute(secs: i64) -> str {
     let days = secs / 86400
     let r = secs - days * 86400
     "${date_str(days)}T${pad2(r / 3600)}:${pad2((r % 3600) / 60)}Z"
 }
 
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+pub fn players_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
     let root = env_or("NHL_ROOT", ".")
     let data = env_or("NHL_DATA", std.path.join(root, "data"))
     let state_f = env_or("NHL_STATE", std.path.join(root, "state.json"))

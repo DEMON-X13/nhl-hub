@@ -129,3 +129,57 @@ pub fn raw_of(c: std.json.Cursor, key: str) -> str {
     }
     "null"
 }
+
+/// Whether a field is there at all (JavaScript's `x.k !== undefined`), and whether it is a number.
+pub fn has_key(c: std.json.Cursor, key: str) -> bool { (c.opt_field(key) ?? .None) is .Some(_) }
+pub fn has_num(c: std.json.Cursor, key: str) -> bool { opt_num(c, key) is .Some(_) }
+
+/// A number as JavaScript's JSON.stringify writes it: Blood's shortest round-trip digits, laid out by ECMAScript's Number::toString rule.
+pub fn js_num(x: f64) -> str {
+    if std.f64.is_nan(x) || !std.f64.is_finite(x) { return "null" }
+    if x == 0.0 { return "0" }
+    let w = std.json.Writer.new()
+    w.f64(std.f64.abs(x))
+    let s = w.finish()
+    // split into the digits and the exponent: value = 0.d1d2..dk x 10^n
+    let mant = s.clone()
+    let ex: i64 = 0
+    let i = s.find("e") ?? s.len()
+    if i < s.len() {
+        mant = s[0..i].clone()
+        let es = s[i + 1..s.len()]
+        ex = if es.starts_with("+") { std.num.parse_i64(es[1..es.len()]) ?? 0 } else { std.num.parse_i64(es) ?? 0 }
+    }
+    let dot = mant.find(".") ?? mant.len()
+    let ip = mant[0..dot]
+    let fp = if dot < mant.len() { mant[dot + 1..mant.len()] } else { "" }
+    let all = "$ip$fp"
+    let lead: u64 = 0
+    while lead < all.len() && all[lead..lead + 1] == "0" { lead += 1 }
+    let tail = all.len()
+    while tail > lead && all[tail - 1..tail] == "0" { tail -= 1 }
+    let d = all[lead..tail]
+    let k = d.len().to_i64()
+    let n = ip.len().to_i64() - lead.to_i64() + ex
+    let sign = if x < 0.0 { "-" } else { "" }
+    if k <= n && n <= 21 {
+        let z = ""
+        for _ in 0..(n - k) { z.push("0") }
+        return "$sign$d$z"
+    }
+    if 0 < n && n <= 21 { return "$sign${d[0..n.to_u64()]}.${d[n.to_u64()..d.len()]}" }
+    if -6 < n && n <= 0 {
+        let z = ""
+        for _ in 0..(-n) { z.push("0") }
+        return "${sign}0.$z$d"
+    }
+    let e = n - 1
+    let es = if e >= 0 { "+$e" } else { "$e" }
+    if k == 1 { return "$sign${d}e$es" }
+    "$sign${d[0..1]}.${d[1..d.len()]}e$es"
+}
+pub fn opt_bool(c: std.json.Cursor, key: str) -> Option<bool> {
+    let f = (c.opt_field(key) ?? .None)
+    if f is .Some(v) { if (v.kind() catch { _ => std.json.Kind.Null }) is .Bool { return .Some(v.as_bool() ?? false) } }
+    .None
+}

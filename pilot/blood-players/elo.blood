@@ -1,0 +1,136 @@
+namespace pjport
+
+// tools/elo.js: the team Elo and the goals layer, as players.js uses them.
+
+pub const MAXG: u64 = 14
+
+pub fn expected(diff: f64) -> f64 { 1.0 / (1.0 + std.f64.pow(10.0, -diff / 400.0)) }
+
+/// The Elo's parameters (model.json's params over elo.js's DEFAULTS).
+@derive(Copy)
+pub struct EloP { k: f64, carry: f64, hfa: f64, b2b: f64, rest: f64, ot: f64, mov: bool }
+
+pub struct Elo {
+    p: EloP
+    ids: Vec<str>
+    rat: Vec<f64>
+    last: Vec<str>
+    at: Map<str, u64>
+    season: i64
+}
+
+/// The pre-game view a replay keeps of each game.
+@derive(Copy)
+pub struct EloView { rh: f64, ra: f64, diff: f64, p_home: f64 }
+
+pub fn Elo.new(p: EloP) -> Elo { Elo { p, ids: [], rat: [], last: [], at: Map.new(), season: -1 } }
+
+priv fn Elo.slot(mut e: Elo, id: str) -> u64 {
+    if e.at.lookup(id) is .Some(i) { return i }
+    e.ids.push(id.clone())
+    e.rat.push(1500.0)
+    e.last.push("")
+    e.at.insert(id.clone(), e.ids.len() - 1)
+    e.ids.len() - 1
+}
+
+pub fn Elo.new_season(mut e: Elo, season: i64) {
+    if e.season != -1 && season != e.season {
+        for i in 0..e.rat.len() {
+            e.rat[i] = 1500.0 + (e.rat[i] - 1500.0) * e.p.carry
+            e.last[i] = ""
+        }
+    }
+    e.season = season
+}
+
+priv fn Elo.rest_of(e: Elo, i: u64, date: str) -> f64 {
+    let l = e.last[i]
+    if l.is_empty() { return 0.0 }
+    let d = days_between(l, date)
+    if d == 1 { return -e.p.b2b }
+    if d >= 3 && d <= 10 { return e.p.rest }
+    0.0
+}
+
+pub fn Elo.predict(mut e: Elo, home: str, away: str, neutral: bool, date: str) -> EloView {
+    let h = e.slot(home)
+    let a = e.slot(away)
+    let rh = e.rat[h]
+    let ra = e.rat[a]
+    let diff = rh - ra + (if neutral { 0.0 } else { e.p.hfa }) + e.rest_of(h, date) - e.rest_of(a, date)
+    EloView { rh, ra, diff, p_home: expected(diff) }
+}
+
+pub fn Elo.play(mut e: Elo, home: str, away: str, neutral: bool, date: str, hs: f64, as_: f64, periods: f64) -> EloView {
+    let pre = e.predict(home, away, neutral, date)
+    let margin = hs - as_
+    let past_reg = periods > 3.0 || std.f64.abs(margin) == 0.0
+    let s: f64 = if margin > 0.0 { 1.0 } else { 0.0 }
+    if past_reg { s = if margin > 0.0 { 0.5 + e.p.ot / 2.0 } else { 0.5 - e.p.ot / 2.0 } }
+    let mult: f64 = 1.0
+    if e.p.mov {
+        let wd = if margin >= 0.0 { pre.diff } else { -pre.diff }
+        mult = std.f64.ln(std.f64.max(1.0, std.f64.abs(margin)) + 1.0) * (2.2 / (wd * 0.001 + 2.2))
+    }
+    let delta = e.p.k * mult * (s - pre.p_home)
+    let h = e.slot(home)
+    let a = e.slot(away)
+    e.rat[h] = pre.rh + delta
+    e.rat[a] = pre.ra - delta
+    e.last[h] = date.clone()
+    e.last[a] = date.clone()
+    pre
+}
+
+// ---------- the goals layer ----------
+priv fn poisson(lambda: f64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled(MAXG + 1, 0.0)
+    let p = std.f64.exp(-lambda)
+    let sum: f64 = 0.0
+    for k in 0..(MAXG + 1) {
+        out[k] = p
+        sum += p
+        p *= lambda / (k + 1).to_f64()
+    }
+    for k in 0..(MAXG + 1) { out[k] = out[k] / sum }
+    out
+}
+
+/// What players.js reads of goals(): the home side's chance by the goals layer (homeByGoals) and the regulation tie chance.
+@derive(Copy)
+pub struct GoalsOut { p_home: f64, tie: f64 }
+
+/// goals(total, mu, diff, pull) then homeByGoals, in elo.js's order (margins kept at index margin + MAXG + 1).
+pub fn goals_home(total: f64, mu: f64, diff: f64, pull: f64) -> GoalsOut {
+    let lh = std.f64.max(0.3, (total + mu) / 2.0)
+    let la = std.f64.max(0.3, (total - mu) / 2.0)
+    let ph = poisson(lh)
+    let pa = poisson(la)
+    let p_ot = 0.5 + (expected(diff) - 0.5) * 0.5
+    let off = MAXG + 1
+    let margin: Vec<f64> = Vec.filled(2 * MAXG + 3, 0.0)
+    let tie: f64 = 0.0
+    for h in 0..(MAXG + 1) { for a in 0..(MAXG + 1) {
+        let p = ph[h] * pa[a]
+        if p == 0.0 { continue }
+        if h == a {
+            tie += p
+            margin[off + 1] = margin[off + 1] + p * p_ot
+            margin[off - 1] = margin[off - 1] + p * (1.0 - p_ot)
+        } else {
+            let d: u64 = if h > a { h - a } else { a - h }
+            let q = if d == 1 { p * pull } else { 0.0 }
+            if q != 0.0 {
+                tie += q
+                margin[off + 1] = margin[off + 1] + q * p_ot
+                margin[off - 1] = margin[off - 1] + q * (1.0 - p_ot)
+            }
+            let idx = off + h - a
+            margin[idx] = margin[idx] + p - q
+        }
+    } }
+    let ph_: f64 = 0.0
+    for k in 1..(MAXG + 1) { ph_ += margin[off + k] }
+    GoalsOut { p_home: ph_, tie }
+}

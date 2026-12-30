@@ -1,0 +1,646 @@
+namespace corrpilot
+
+// A port of tools/corr.js's measure() (with contrib, the tetrachoric series, solveSeries, solveSelf and the cluster-robust
+// se) and of the sgp.js functions it calls (Phi, phi, invNorm, bvnu), in the same arithmetic order, so the table it
+// measures can be held to the JavaScript's number for number. Input: legs.txt from the pilot harness; output: every entry.
+
+const NT: u64 = 40
+const NK: u64 = 11
+const RSER: f64 = 0.6
+const RMAX: f64 = 0.95
+const TWOPI: f64 = 6.283185307179586
+
+priv fn kinds() -> Vec<str> { ["F:g", "F:a", "F:pts", "F:s", "F:bs", "D:g", "D:a", "D:pts", "D:s", "D:bs", "G:sv"] }
+
+priv fn key_of(rel: str, a: str, b: str) -> str {
+    if a <= b { "$rel|$a|$b" } else { "$rel|$b|$a" }
+}
+
+// ---------- sgp.js ----------
+pub fn big_phi(x: f64) -> f64 {
+    let z = std.f64.abs(x)
+    let c: f64 = 0.0
+    if z > 37.0 { c = 0.0 } else {
+        let e = std.f64.exp(-z * z / 2.0)
+        if z < 7.07106781186547 {
+            let b = 3.52624965998911e-02 * z + 0.700383064443688
+            b = b * z + 6.37396220353165
+            b = b * z + 33.912866078383
+            b = b * z + 112.079291497871
+            b = b * z + 221.213596169931
+            b = b * z + 220.206867912376
+            c = e * b
+            b = 8.83883476483184e-02 * z + 1.75566716318264
+            b = b * z + 16.064177579207
+            b = b * z + 86.7807322029461
+            b = b * z + 296.564248779674
+            b = b * z + 637.333633378831
+            b = b * z + 793.826512519948
+            b = b * z + 440.413735824752
+            c = c / b
+        } else {
+            let b = z + 0.65
+            b = z + 4.0 / b
+            b = z + 3.0 / b
+            b = z + 2.0 / b
+            b = z + 1.0 / b
+            c = e / b / 2.506628274631
+        }
+    }
+    if x > 0.0 { 1.0 - c } else { c }
+}
+
+pub fn small_phi(x: f64) -> f64 { std.f64.exp(-x * x / 2.0) / std.f64.sqrt(TWOPI) }
+
+pub fn inv_norm(p: f64) -> f64 {
+    if !(p > 0.0) { return std.f64.NEG_INFINITY }
+    if !(p < 1.0) { return std.f64.INFINITY }
+    let pl: f64 = 0.02425
+    let x: f64 = 0.0
+    if p < pl {
+        let q = std.f64.sqrt(-2.0 * std.f64.ln(p))
+        x = (((((-7.784894002430293e-03 * q + -3.223964580411365e-01) * q + -2.400758277161838e+00) * q + -2.549732539343734e+00) * q + 4.374664141464968e+00) * q + 2.938163982698783e+00) / ((((7.784695709041462e-03 * q + 3.224671290700398e-01) * q + 2.445134137142996e+00) * q + 3.754408661907416e+00) * q + 1.0)
+    } else if p > 1.0 - pl {
+        let q = std.f64.sqrt(-2.0 * std.f64.ln(1.0 - p))
+        x = -(((((-7.784894002430293e-03 * q + -3.223964580411365e-01) * q + -2.400758277161838e+00) * q + -2.549732539343734e+00) * q + 4.374664141464968e+00) * q + 2.938163982698783e+00) / ((((7.784695709041462e-03 * q + 3.224671290700398e-01) * q + 2.445134137142996e+00) * q + 3.754408661907416e+00) * q + 1.0)
+    } else {
+        let q = p - 0.5
+        let r = q * q
+        x = (((((-3.969683028665376e+01 * r + 2.209460984245205e+02) * r + -2.759285104469687e+02) * r + 1.383577518672690e+02) * r + -3.066479806614716e+01) * r + 2.506628277459239e+00) * q / (((((-5.447609879822406e+01 * r + 1.615858368580409e+02) * r + -1.556989798598866e+02) * r + 6.680131188771972e+01) * r + -1.328068155288572e+01) * r + 1.0)
+    }
+    let e = big_phi(x) - p
+    let u = e * std.f64.sqrt(TWOPI) * std.f64.exp(x * x / 2.0)
+    x - u / (1.0 + x * u / 2.0)
+}
+
+priv fn gl_w(g: u64) -> Vec<f64> {
+    if g == 0 { [0.1713244923791705, 0.3607615730481384, 0.4679139345726904] }
+    else if g == 1 { [0.04717533638651177, 0.1069393259953183, 0.1600783285433464, 0.2031674267230659, 0.2334925365383547, 0.2491470458134029] }
+    else { [0.01761400713915212, 0.04060142980038694, 0.06267204833410906, 0.08327674157670475, 0.1019301198172404, 0.1181945319615184, 0.1316886384491766, 0.1420961093183821, 0.1491729864726037, 0.1527533871307259] }
+}
+priv fn gl_x(g: u64) -> Vec<f64> {
+    if g == 0 { [-0.9324695142031522, -0.6612093864662647, -0.2386191860831970] }
+    else if g == 1 { [-0.9815606342467191, -0.9041172563704750, -0.7699026741943050, -0.5873179542866171, -0.3678314989981802, -0.1252334085114692] }
+    else { [-0.9931285991850949, -0.9639719272779138, -0.9122344282513259, -0.8391169718222188, -0.7463319064601508, -0.6360536807265150, -0.5108670019508271, -0.3737060887154196, -0.2277858511416451, -0.07652652113349733] }
+}
+
+/// The Gauss-Legendre tables, read once and passed in (sgp.js's GL).
+pub struct Gl { w0: Vec<f64>, x0: Vec<f64>, w1: Vec<f64>, x1: Vec<f64>, w2: Vec<f64>, x2: Vec<f64> }
+pub fn Gl.new() -> Gl { Gl { w0: gl_w(0), x0: gl_x(0), w1: gl_w(1), x1: gl_x(1), w2: gl_w(2), x2: gl_x(2) } }
+
+/// P(X > dh, Y > dk), Genz's BVND; dh and dk finite here (the chances are clipped).
+pub fn bvnu(gl: Gl, dh: f64, dk: f64, r: f64) -> f64 {
+    let ar = std.f64.abs(r)
+    let gi: u64 = if ar < 0.3 { 0 } else if ar < 0.75 { 1 } else { 2 }
+    let gw = if gi == 0 { gl.w0.view_of() } else if gi == 1 { gl.w1.view_of() } else { gl.w2.view_of() }
+    let gx = if gi == 0 { gl.x0.view_of() } else if gi == 1 { gl.x1.view_of() } else { gl.x2.view_of() }
+    let lg = gx.len()
+    let h = dh
+    let k = dk
+    let hk = h * k
+    let bvn: f64 = 0.0
+    if ar < 0.925 {
+        let hs = (h * h + k * k) / 2.0
+        let asr = std.f64.asin(r)
+        for i in 0..lg {
+            let sn = std.f64.sin(asr * (gx[i] + 1.0) / 2.0)
+            bvn += gw[i] * std.f64.exp((sn * hk - hs) / (1.0 - sn * sn))
+            sn = std.f64.sin(asr * (-gx[i] + 1.0) / 2.0)
+            bvn += gw[i] * std.f64.exp((sn * hk - hs) / (1.0 - sn * sn))
+        }
+        return bvn * asr / (2.0 * TWOPI) + big_phi(-h) * big_phi(-k)
+    }
+    if r < 0.0 { k = -k
+        hk = -hk }
+    if ar < 1.0 {
+        let as_ = (1.0 - r) * (1.0 + r)
+        let a = std.f64.sqrt(as_)
+        let bs = (h - k) * (h - k)
+        let c = (4.0 - hk) / 8.0
+        let d = (12.0 - hk) / 16.0
+        bvn = a * std.f64.exp(-(bs / as_ + hk) / 2.0) * (1.0 - c * (bs - as_) * (1.0 - d * bs / 5.0) / 3.0 + c * d * as_ * as_ / 5.0)
+        if hk > -160.0 {
+            let b = std.f64.sqrt(bs)
+            bvn -= std.f64.exp(-hk / 2.0) * std.f64.sqrt(TWOPI) * big_phi(-b / a) * b * (1.0 - c * bs * (1.0 - d * bs / 5.0) / 3.0)
+        }
+        a = a / 2.0
+        for i in 0..lg {
+            let t = a * (gx[i] + 1.0)
+            let xs = t * t
+            let rs = std.f64.sqrt(1.0 - xs)
+            bvn += a * gw[i] * (std.f64.exp(-bs / (2.0 * xs) - hk / (1.0 + rs)) / rs - std.f64.exp(-(bs / xs + hk) / 2.0) * (1.0 + c * xs * (1.0 + d * xs)))
+            let u = -gx[i] + 1.0
+            xs = as_ * (u * u) / 4.0
+            rs = std.f64.sqrt(1.0 - xs)
+            bvn += a * gw[i] * std.f64.exp(-(bs / xs + hk) / 2.0) * (std.f64.exp(-hk * (1.0 - rs) / (2.0 * (1.0 + rs))) / rs - (1.0 + c * xs * (1.0 + d * xs)))
+        }
+        bvn = -bvn / TWOPI
+    }
+    if r > 0.0 { return bvn + big_phi(-std.f64.max(h, k)) }
+    -bvn + std.f64.max(0.0, big_phi(-h) - big_phi(-k))
+}
+
+// ---------- the tetrachoric series ----------
+priv fn a_vec(h: f64, mut v: Vec<f64>, at: u64) {
+    let f = small_phi(h)
+    let hm1: f64 = 0.0
+    let hn: f64 = 1.0
+    for n in 1..(NT + 1) {
+        let nf = n.to_f64()
+        v[at + n - 1] = f * hn / std.f64.sqrt(nf)
+        let next = (h * hn - std.f64.sqrt(nf - 1.0) * hm1) / std.f64.sqrt(nf)
+        hm1 = hn
+        hn = next
+    }
+}
+priv fn series(c: [f64], at: u64, rho: f64) -> f64 {
+    let s: f64 = 0.0
+    let pw: f64 = 1.0
+    for n in 0..NT { pw *= rho
+        s += c[at + n] * pw }
+    s
+}
+priv fn series_d(c: [f64], at: u64, rho: f64) -> f64 {
+    let s: f64 = 0.0
+    let pw: f64 = 1.0
+    for n in 0..NT { s += (n + 1).to_f64() * c[at + n] * pw
+        pw *= rho }
+    s
+}
+priv fn bvd(h1: f64, h2: f64, r: f64) -> f64 {
+    std.f64.exp(-(h1 * h1 - 2.0 * r * h1 * h2 + h2 * h2) / (2.0 * (1.0 - r * r))) / (2.0 * std.f64.PI * std.f64.sqrt(1.0 - r * r))
+}
+/// JavaScript's Math.round: halves go up.
+priv fn js_round(x: f64) -> f64 {
+    let f = std.f64.floor(x)
+    if x - f >= 0.5 { f + 1.0 } else { f }
+}
+priv fn r3(x: f64) -> f64 { js_round(x * 1000.0) / 1000.0 }
+priv fn r4(x: f64) -> f64 { js_round(x * 10000.0) / 10000.0 }
+
+// ---------- the data ----------
+/// Every game's items as flat columns; a game's team legs (ml home, ml away, pl, pld, tot) five chances and outcomes.
+pub struct Data {
+    ids: Vec<str>
+    start: Vec<u64>
+    count: Vec<u64>
+    has_team: Vec<bool>
+    fav: Vec<u64>
+    tp: Vec<f64>
+    ty: Vec<f64>
+    ik: Vec<u64>
+    ipid: Vec<u64>
+    iside: Vec<u64>
+    ip: Vec<f64>
+    iy: Vec<f64>
+}
+
+priv fn bits_f(s: str) -> f64 { std.f64.from_bits(std.num.parse_u64(s) ?? 0) }
+priv fn num_u(s: str) -> u64 { std.num.parse_u64(s) ?? 0 }
+
+pub fn load(text: str) -> Data {
+    let d = Data { ids: [], start: [], count: [], has_team: [], fav: [], tp: [], ty: [], ik: [], ipid: [], iside: [], ip: [], iy: [] }
+    for line in text.lines() {
+        if line.is_empty() { continue }
+        let f = line.split(" ")
+        let tag = f[0].clone()
+        if tag == "G" {
+            d.ids.push(f[1].clone())
+            d.start.push(d.ik.len())
+            d.count.push(num_u(f[2]))
+            let ht = f[3] == "1"
+            d.has_team.push(ht)
+            if ht {
+                d.fav.push(num_u(f[4]))
+                for j in 0..5 { d.tp.push(bits_f(f[5 + 2 * j]))
+                    d.ty.push(num_u(f[6 + 2 * j]).to_f64()) }
+            } else {
+                d.fav.push(0)
+                for j in 0..5 { d.tp.push(0.0)
+                    d.ty.push(0.0) }
+            }
+        } else if tag == "I" {
+            d.ik.push(num_u(f[1]))
+            d.ipid.push(num_u(f[2]))
+            d.iside.push(num_u(f[3]))
+            d.ip.push(bits_f(f[4]))
+            d.iy.push(num_u(f[5]).to_f64())
+        }
+    }
+    d
+}
+
+// ---------- the keys ----------
+/// The series keys by id, and the ids each role reads; the self keys apart.
+pub struct Keys {
+    names: Vec<str>
+    team: Vec<u64>
+    opp: Vec<u64>
+    ml_team: Vec<u64>
+    diag_ml_fav: Vec<u64>
+    diag_ml_dog: Vec<u64>
+    pl_team: Vec<u64>
+    pl_opp: Vec<u64>
+    pld_team: Vec<u64>
+    pld_opp: Vec<u64>
+    game_tot: Vec<u64>
+    fav_ml_tot: u64
+    fav_pl_tot: u64
+    dog_pl_tot: u64
+    self_names: Vec<str>
+    self_id: Vec<u64>
+}
+
+priv fn reg(mut names: Vec<str>, name: str) -> u64 {
+    for i in 0..names.len() { if names[i] == name { return i } }
+    names.push(name.clone())
+    names.len() - 1
+}
+
+pub fn Keys.new() -> Keys {
+    let k = kinds()
+    let names: Vec<str> = []
+    let self_names: Vec<str> = []
+    let team: Vec<u64> = Vec.filled(NK * NK, 0)
+    let opp: Vec<u64> = Vec.filled(NK * NK, 0)
+    let self_id: Vec<u64> = Vec.filled(NK * NK, 0)
+    for i in 0..NK { for j in 0..NK {
+        team[i * NK + j] = reg(mut names, key_of("team", k[i], k[j]))
+        opp[i * NK + j] = reg(mut names, key_of("opp", k[i], k[j]))
+        if i != j { self_id[i * NK + j] = reg(mut self_names, key_of("self", k[i], k[j])) }
+    } }
+    let ml_team: Vec<u64> = []
+    let dmf: Vec<u64> = []
+    let dmd: Vec<u64> = []
+    let plt: Vec<u64> = []
+    let plo: Vec<u64> = []
+    let pldt: Vec<u64> = []
+    let pldo: Vec<u64> = []
+    let gt: Vec<u64> = []
+    for i in 0..NK {
+        ml_team.push(reg(mut names, key_of("team", k[i], "ml")))
+        dmf.push(reg(mut names, "diag|${k[i]}|ml|fav"))
+        dmd.push(reg(mut names, "diag|${k[i]}|ml|dog"))
+        plt.push(reg(mut names, key_of("team", k[i], "pl")))
+        plo.push(reg(mut names, key_of("opp", k[i], "pl")))
+        pldt.push(reg(mut names, "diag|${k[i]}|pld|team"))
+        pldo.push(reg(mut names, "diag|${k[i]}|pld|opp"))
+        gt.push(reg(mut names, key_of("game", k[i], "tot")))
+    }
+    let a = reg(mut names, "fav|ml|tot")
+    let b = reg(mut names, "fav|pl|tot")
+    let c = reg(mut names, "dog|pl|tot")
+    Keys { names, team, opp, ml_team, diag_ml_fav: dmf, diag_ml_dog: dmd, pl_team: plt, pl_opp: plo, pld_team: pldt, pld_opp: pldo, game_tot: gt, fav_ml_tot: a, fav_pl_tot: b, dog_pl_tot: c, self_names, self_id }
+}
+
+// ---------- one game's sums (contrib) ----------
+/// The scratch one game's sums are made in, kept between games.
+pub struct Work {
+    c: Vec<f64>
+    r: Vec<f64>
+    n: Vec<f64>
+    sa: Vec<f64>
+    ssq: Vec<f64>
+    sr: Vec<f64>
+    srr: Vec<f64>
+    sn: Vec<f64>
+    ia: Vec<f64>
+    ih: Vec<f64>
+    ir: Vec<f64>
+    la: Vec<f64>
+    // self pairs of the game: key id, h1, h2, p1 p2, r1 r2
+    sk: Vec<u64>
+    s4: Vec<f64>
+}
+
+pub fn Work.new(nkeys: u64) -> Work {
+    Work { c: Vec.filled(nkeys * NT, 0.0), r: Vec.filled(nkeys, 0.0), n: Vec.filled(nkeys, 0.0),
+        sa: Vec.filled(2 * NK * NT, 0.0), ssq: Vec.filled(2 * NK * NT, 0.0), sr: Vec.filled(2 * NK, 0.0), srr: Vec.filled(2 * NK, 0.0), sn: Vec.filled(2 * NK, 0.0),
+        ia: [], ih: [], ir: [], la: Vec.filled(5 * NT, 0.0), sk: [], s4: [] }
+}
+
+// add(key, a, b, R, n): a and b are offsets into the arrays named by their sources
+priv fn add_ss(mut w: Work, key: u64, a: u64, b: u64, rr: f64, n: f64) {
+    if n == 0.0 { return }
+    let o = key * NT
+    for i in 0..NT { w.c[o + i] += w.sa[a + i] * w.sa[b + i] }
+    w.r[key] += rr
+    w.n[key] += n
+}
+priv fn add_ls(mut w: Work, key: u64, a: u64, b: u64, rr: f64, n: f64) {
+    if n == 0.0 { return }
+    let o = key * NT
+    for i in 0..NT { w.c[o + i] += w.la[a + i] * w.sa[b + i] }
+    w.r[key] += rr
+    w.n[key] += n
+}
+priv fn add_ll(mut w: Work, key: u64, a: u64, b: u64, rr: f64, n: f64) {
+    if n == 0.0 { return }
+    let o = key * NT
+    for i in 0..NT { w.c[o + i] += w.la[a + i] * w.la[b + i] }
+    w.r[key] += rr
+    w.n[key] += n
+}
+
+/// contrib(): game gi's sums into w; self pairs into w.sk / w.s4 when want_self.
+pub fn contrib(d: Data, ks: Keys, gi: u64, mut w: Work, want_self: bool) {
+    for i in 0..w.c.len() { w.c[i] = 0.0 }
+    for i in 0..w.r.len() { w.r[i] = 0.0
+        w.n[i] = 0.0 }
+    for i in 0..w.sa.len() { w.sa[i] = 0.0
+        w.ssq[i] = 0.0 }
+    for i in 0..w.sr.len() { w.sr[i] = 0.0
+        w.srr[i] = 0.0
+        w.sn[i] = 0.0 }
+    w.sk.clear()
+    w.s4.clear()
+    let s0 = d.start[gi]
+    let m = d.count[gi]
+    w.ia.clear()
+    w.ih.clear()
+    w.ir.clear()
+    for j in 0..m {
+        let h = inv_norm(d.ip[s0 + j])
+        w.ih.push(h)
+        w.ir.push(d.iy[s0 + j] - d.ip[s0 + j])
+        for t in 0..NT { w.ia.push(0.0) }
+        a_vec(h, mut w.ia, j * NT)
+    }
+    // the sets: club (0 home, 1 away) x kind
+    for j in 0..m {
+        let s = d.iside[s0 + j] * NK + d.ik[s0 + j]
+        for i in 0..NT {
+            let x = w.ia[j * NT + i]
+            w.sa[s * NT + i] += x
+            w.ssq[s * NT + i] += x * x
+        }
+        let r = w.ir[j]
+        w.sr[s] += r
+        w.srr[s] += r * r
+        w.sn[s] += 1.0
+    }
+    for i in 0..NK { for j in i..NK {
+        let key = ks.team[i * NK + j]
+        for t in 0..2 {
+            let a = t * NK + i
+            let b = t * NK + j
+            if i == j {
+                let na = w.sn[a]
+                let n = na * (na - 1.0) / 2.0
+                if n != 0.0 {
+                    let o = key * NT
+                    for q in 0..NT { w.c[o + q] += (w.sa[a * NT + q] * w.sa[a * NT + q] - w.ssq[a * NT + q]) / 2.0 }
+                    w.r[key] += (w.sr[a] * w.sr[a] - w.srr[a]) / 2.0
+                    w.n[key] += n
+                }
+            } else { add_ss(mut w, key, a * NT, b * NT, w.sr[a] * w.sr[b], w.sn[a] * w.sn[b]) }
+        }
+        let ko = ks.opp[i * NK + j]
+        let hi = i
+        let ai = NK + i
+        if i == j { add_ss(mut w, ko, hi * NT, ai * NT, w.sr[hi] * w.sr[ai], w.sn[hi] * w.sn[ai]) }
+        else {
+            let hj = j
+            let aj = NK + j
+            add_ss(mut w, ko, hi * NT, aj * NT, w.sr[hi] * w.sr[aj], w.sn[hi] * w.sn[aj])
+            add_ss(mut w, ko, ai * NT, hj * NT, w.sr[ai] * w.sr[hj], w.sn[ai] * w.sn[hj])
+        }
+    } }
+    // one player's two stats: out of `team`, kept for the exact path (players in order of their first item)
+    let seen: Vec<u64> = []
+    for j in 0..m {
+        let pid = d.ipid[s0 + j]
+        let first = true
+        for q in 0..j { if d.ipid[s0 + q] == pid { first = false
+            break } }
+        if !first { continue }
+        for x in j..m { if d.ipid[s0 + x] == pid {
+            for y in (x + 1)..m { if d.ipid[s0 + y] == pid {
+                let kx = d.ik[s0 + x]
+                let ky = d.ik[s0 + y]
+                let key = ks.team[std.num.min(kx, ky) * NK + std.num.max(kx, ky)]
+                let o = key * NT
+                for q in 0..NT { w.c[o + q] -= w.ia[x * NT + q] * w.ia[y * NT + q] }
+                w.r[key] -= w.ir[x] * w.ir[y]
+                w.n[key] -= 1.0
+                if want_self {
+                    let kn = kinds()
+                    let sid = ks.self_id[kx * NK + ky]
+                    let xp = d.ip[s0 + x]
+                    let yp = d.ip[s0 + y]
+                    w.sk.push(sid)
+                    if kn[kx] <= kn[ky] {
+                        w.s4.push(w.ih[x])
+                        w.s4.push(w.ih[y])
+                    } else {
+                        w.s4.push(w.ih[y])
+                        w.s4.push(w.ih[x])
+                    }
+                    w.s4.push(if kn[kx] <= kn[ky] { xp * yp } else { yp * xp })
+                    w.s4.push(if kn[kx] <= kn[ky] { w.ir[x] * w.ir[y] } else { w.ir[y] * w.ir[x] })
+                }
+            } }
+        } }
+    }
+    // keys whose pairs were all one player's: gone, as the JavaScript deletes them
+    for key in 0..w.n.len() { if w.n[key] == 0.0 { w.r[key] = 0.0 } }
+    if d.has_team[gi] {
+        let fav = d.fav[gi]
+        let dog = 1 - fav
+        // la: 0 ml home, 1 ml away, 2 pl, 3 pld, 4 tot
+        let lr: Vec<f64> = []
+        for q in 0..5 {
+            let p = d.tp[gi * 5 + q]
+            a_vec(inv_norm(p), mut w.la, q * NT)
+            lr.push(d.ty[gi * 5 + q] - p)
+        }
+        for k in 0..NK {
+            for t in 0..2 {
+                let a = t * NK + k
+                add_ls(mut w, ks.ml_team[k], t * NT, a * NT, lr[t] * w.sr[a], w.sn[a])
+                let dk = if t == fav { ks.diag_ml_fav[k] } else { ks.diag_ml_dog[k] }
+                add_ls(mut w, dk, t * NT, a * NT, lr[t] * w.sr[a], w.sn[a])
+            }
+            let f = fav * NK + k
+            let g = dog * NK + k
+            add_ls(mut w, ks.pl_team[k], 2 * NT, f * NT, lr[2] * w.sr[f], w.sn[f])
+            add_ls(mut w, ks.pl_opp[k], 2 * NT, g * NT, lr[2] * w.sr[g], w.sn[g])
+            add_ls(mut w, ks.pld_team[k], 3 * NT, g * NT, lr[3] * w.sr[g], w.sn[g])
+            add_ls(mut w, ks.pld_opp[k], 3 * NT, f * NT, lr[3] * w.sr[f], w.sn[f])
+            let h = k
+            let aw = NK + k
+            add_ls(mut w, ks.game_tot[k], 4 * NT, h * NT, lr[4] * w.sr[h], w.sn[h])
+            add_ls(mut w, ks.game_tot[k], 4 * NT, aw * NT, lr[4] * w.sr[aw], w.sn[aw])
+        }
+        add_ll(mut w, ks.fav_ml_tot, fav * NT, 4 * NT, lr[fav] * lr[4], 1.0)
+        add_ll(mut w, ks.fav_pl_tot, 2 * NT, 4 * NT, lr[2] * lr[4], 1.0)
+        add_ll(mut w, ks.dog_pl_tot, 3 * NT, 4 * NT, lr[3] * lr[4], 1.0)
+    }
+}
+
+// ---------- the solves ----------
+priv fn solve_series(c: [f64], at: u64, target: f64) -> (f64, bool) {
+    if target >= series(c, at, RSER) { return (RSER, true) }
+    if target <= series(c, at, -RSER) { return (-RSER, true) }
+    let lo = -RSER
+    let hi = RSER
+    for i in 0..64 {
+        let m = (lo + hi) / 2.0
+        if series(c, at, m) < target { lo = m } else { hi = m }
+    }
+    ((lo + hi) / 2.0, false)
+}
+
+priv fn self_f(gl: Gl, obs: [f64], from: u64, to: u64, rho: f64, target: f64) -> (f64, f64) {
+    let s: f64 = 0.0
+    let d: f64 = 0.0
+    for i in from..to {
+        s += bvnu(gl, -obs[4 * i], -obs[4 * i + 1], rho) - obs[4 * i + 2]
+        d += bvd(obs[4 * i], obs[4 * i + 1], rho)
+    }
+    (s - target, d)
+}
+priv fn solve_self(gl: Gl, obs: [f64], from: u64, to: u64) -> (f64, bool) {
+    let target: f64 = 0.0
+    for i in from..to { target += obs[4 * i + 3] }
+    if self_f(gl, obs, from, to, RMAX, target).0 <= 0.0 { return (RMAX, true) }
+    if self_f(gl, obs, from, to, -RMAX, target).0 >= 0.0 { return (-RMAX, true) }
+    let lo = -RMAX
+    let hi = RMAX
+    let x: f64 = 0.0
+    for it in 0..60 {
+        let vd = self_f(gl, obs, from, to, x, target)
+        let v = vd.0
+        let dd = vd.1
+        if v < 0.0 { lo = x } else { hi = x }
+        let nx = x - v / dd
+        if !(nx > lo && nx < hi) { nx = (lo + hi) / 2.0 }
+        if std.f64.abs(nx - x) < 1e-10 { x = nx
+            break }
+        x = nx
+    }
+    (x, false)
+}
+
+priv fn ms(t: u64) -> u64 { t / 1000000 }
+priv fn bstr(b: bool) -> str { if b { "1" } else { "0" } }
+priv fn fb(x: f64) -> str { "${std.f64.to_bits(x)}" }
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    let a = std.os.args()
+    let t0 = std.sys.Clock.now()
+    let text = std.sys.Fs.read_text(a[0]) catch { _ => { std.sys.Stdio.eprintln("cannot read ${a[0]}")
+        return 1 } }
+    let d = load(text)
+    let t1 = std.sys.Clock.now()
+    let gl = Gl.new()
+    let ks = Keys.new()
+    let nkeys = ks.names.len()
+    let ng = d.ids.len()
+    let w = Work.new(nkeys)
+    let tc: Vec<f64> = Vec.filled(nkeys * NT, 0.0)
+    let tr: Vec<f64> = Vec.filled(nkeys, 0.0)
+    let tn: Vec<f64> = Vec.filled(nkeys, 0.0)
+    let tg: Vec<u64> = Vec.filled(nkeys, 0)
+    let sk: Vec<u64> = []
+    let sg: Vec<u64> = []
+    let s4: Vec<f64> = []
+    for gi in 0..ng {
+        contrib(d, ks, gi, mut w, true)
+        for key in 0..nkeys { if w.n[key] > 0.0 {
+            for i in 0..NT { tc[key * NT + i] += w.c[key * NT + i] }
+            tr[key] += w.r[key]
+            tn[key] += w.n[key]
+            tg[key] += 1
+        } }
+        for q in 0..w.sk.len() {
+            sk.push(w.sk[q])
+            sg.push(gi)
+            for z in 0..4 { s4.push(w.s4[4 * q + z]) }
+        }
+    }
+    let t2 = std.sys.Clock.now()
+    // the series keys
+    let raw: Vec<f64> = Vec.filled(nkeys, 0.0)
+    let dv: Vec<f64> = Vec.filled(nkeys, 0.0)
+    let bound: Vec<bool> = Vec.filled(nkeys, false)
+    for key in 0..nkeys { if tg[key] > 0 {
+        let s = solve_series(tc.view_of(), key * NT, tr[key])
+        if s.1 && !ks.names[key].starts_with("diag") { std.sys.Stdio.eprintln("${ks.names[key]}: rho at the series' bound")
+            return 1 }
+        raw[key] = s.0
+        bound[key] = s.1
+        dv[key] = series_d(tc.view_of(), key * NT, s.0)
+    } }
+    // the self keys: each key's observations together, in the order they came
+    let nself = ks.self_names.len()
+    let order: Vec<u64> = []
+    let from: Vec<u64> = Vec.filled(nself, 0)
+    let to: Vec<u64> = Vec.filled(nself, 0)
+    for s in 0..nself {
+        from[s] = order.len()
+        for q in 0..sk.len() { if sk[q] == s { order.push(q) } }
+        to[s] = order.len()
+    }
+    let o4: Vec<f64> = []
+    let og: Vec<u64> = []
+    for q in order { for z in 0..4 { o4.push(s4[4 * q + z]) }
+        og.push(sg[q]) }
+    let sraw: Vec<f64> = Vec.filled(nself, 0.0)
+    let sbound: Vec<bool> = Vec.filled(nself, false)
+    for s in 0..nself { if to[s] > from[s] {
+        let r = solve_self(gl, o4.view_of(), from[s], to[s])
+        sraw[s] = r.0
+        sbound[s] = r.1
+    } }
+    let t3 = std.sys.Clock.now()
+    // the cluster-robust se
+    let psi: Vec<f64> = Vec.filled(nkeys, 0.0)
+    for gi in 0..ng {
+        contrib(d, ks, gi, mut w, false)
+        for key in 0..nkeys { if w.n[key] > 0.0 && tg[key] > 0 {
+            let v = (w.r[key] - series(w.c.view_of(), key * NT, raw[key])) / dv[key]
+            psi[key] += v * v
+        } }
+    }
+    let spsi: Vec<f64> = Vec.filled(nself, 0.0)
+    for s in 0..nself { if to[s] > from[s] {
+        let e = sraw[s]
+        let rr = std.f64.min(e, 0.999)
+        let dd: f64 = 0.0
+        let gsum: Vec<f64> = []
+        let last: u64 = std.u64.MAX
+        for i in from[s]..to[s] {
+            dd += bvd(o4[4 * i], o4[4 * i + 1], rr)
+            if og[i] != last { gsum.push(0.0)
+                last = og[i] }
+            let z = gsum.len() - 1
+            gsum[z] = gsum[z] + (o4[4 * i + 3] - (bvnu(gl, -o4[4 * i], -o4[4 * i + 1], e) - o4[4 * i + 2]))
+        }
+        for v in gsum { spsi[s] += (v / dd) * (v / dd) }
+    } }
+    let t4 = std.sys.Clock.now()
+    // the entries: name raw se rho pairs games bound (floats as their bits)
+    let out = std.bytes.Bytes.new()
+    for key in 0..nkeys { if tg[key] > 0 {
+        let se = std.f64.sqrt(psi[key])
+        let e = raw[key]
+        let shrunk = if bound[key] { e } else { e * e * e / (e * e + se * se) }
+        let rho = r3(std.f64.max(-RMAX, std.f64.min(RMAX, shrunk)))
+        out.push_str("${ks.names[key]} ${fb(r4(e))} ${fb(r4(se))} ${fb(rho)} ${tn[key].to_u64()} ${tg[key]} ${bstr(bound[key])}\n")
+    } }
+    for s in 0..nself { if to[s] > from[s] {
+        let se = std.f64.sqrt(spsi[s])
+        let e = sraw[s]
+        let shrunk = if sbound[s] { e } else { e * e * e / (e * e + se * se) }
+        let rho = r3(std.f64.max(-RMAX, std.f64.min(RMAX, shrunk)))
+        let games: u64 = 0
+        let last: u64 = std.u64.MAX
+        for i in from[s]..to[s] { if og[i] != last { games += 1
+            last = og[i] } }
+        out.push_str("${ks.self_names[s]} ${fb(r4(e))} ${fb(r4(se))} ${fb(rho)} ${to[s] - from[s]} $games ${bstr(sbound[s])}\n")
+    } }
+    out.push_str("# ms read ${ms(t1 - t0)} sums ${ms(t2 - t1)} solves ${ms(t3 - t2)} se ${ms(t4 - t3)} measure ${ms(t4 - t1)}\n")
+    std.sys.Stdio.write_out(out.view_of()) catch { _ => { return 1 } }
+    0
+}

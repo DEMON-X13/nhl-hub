@@ -183,3 +183,22 @@ pub fn opt_bool(c: std.json.Cursor, key: str) -> Option<bool> {
     if f is .Some(v) { if (v.kind() catch { _ => std.json.Kind.Null }) is .Bool { return .Some(v.as_bool() ?? false) } }
     .None
 }
+
+/// JSON text as JSON.stringify would write it again: the whitespace outside strings taken out (the numbers and strings kept as written).
+pub fn compact(raw: str) -> str {
+    let out: Vec<u8> = []
+    let b = std.bytes.of_str(raw)
+    let v = b.view_of()
+    let ins = false
+    let esc = false
+    for ch in v {
+        if ins {
+            out.push(ch)
+            if esc { esc = false } else if ch == '\\' { esc = true } else if ch == '"' { ins = false }
+        } else if ch == '"' {
+            ins = true
+            out.push(ch)
+        } else if ch != ' ' && ch != '\n' && ch != '\r' && ch != '\t' { out.push(ch) }
+    }
+    out.into_str() ?? raw.clone()
+}

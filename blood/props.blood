@@ -897,7 +897,7 @@ pub fn props_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sy
     // the ledger: freeze what has started, grade what is final, a call for every game projected
     if !(std.sys.Fs.exists(ledger_f) ?? false) {
         std.sys.Stdio.eprintln("no data/props_ledger.json: starting a ledger is not ported (run node tools/props.js once)")
-        return 1
+        return 3
     }
     let prev_text = read(ledger_f)
     let lg = read_ledger(prev_text)
@@ -1045,10 +1045,10 @@ pub fn props_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sy
     for k in 0..5 { rs.push("${jstr(ss[k])}:${if c.sk[k].r is .Some(r) { js_num(r) } else { "null" }}") }
     let rep = (pmc.opt_field("report") ?? .None)
     let fair_c: Option<std.json.Cursor> = if rep is .Some(r0) { sub(r0, "fair") } else { .None }
-    let fyes = if fair_c is .Some(f) { raw_of(f, "yes") } else { "null" }
-    let ffrom = if fair_c is .Some(f) { raw_of(f, "from") } else { "null" }
+    let fyes = if fair_c is .Some(f) { compact(raw_of(f, "yes")) } else { "null" }
+    let ffrom = if fair_c is .Some(f) { compact(raw_of(f, "from")) } else { "null" }
     let ledger_out = "{\"of\":${lg.bar.lines},\"compared\":${rows.len()},\"graded_games\":$gg,\"standing\":${jstr(standing)},\"decision\":${if lg.verdict.is_empty() { "null" } else { jstr(lg.verdict) }},\"model\":${if sc is .Some(x) { x.model.clone() } else { "null" }},\"market\":${if sc is .Some(x) { x.market.clone() } else { "null" }},\"bets\":${if sc is .Some(x) { x.bets_short.clone() } else { "null" }},\"registered\":${lg.registered}}"
-    let out = "{\"v\":1,\"label\":\"on trial\",\"generated\":${jstr(now_s)},\"model\":{\"sha\":${jstr(sha)},\"fitted\":${raw_of(pmc, "fitted")},\"through\":${raw_of(pmc, "through")},\"warm\":${raw_of(pmc, "warm")}},\"params\":{\"r\":{${std.text.join(rs, ",")}},\"svSd\":${js_num(c.gk.sd)}},\"fair\":{\"main\":\"over\",\"yes\":$fyes,\"yesFrom\":$ffrom},\"ledger\":$ledger_out,\"record\":null,\"games\":${pr.json},\"skipped\":${pr.skipped},\"mm\":{\"v\":1,\"stat\":\"pts\",\"line\":0.5,\"list\":0.015,\"tag\":0.035,\"club\":3,\"ctx\":${js_num(c.sk[2].ctx)}}}"
+    let out = "{\"v\":1,\"label\":\"on trial\",\"generated\":${jstr(now_s)},\"model\":{\"sha\":${jstr(sha)},\"fitted\":${compact(raw_of(pmc, "fitted"))},\"through\":${compact(raw_of(pmc, "through"))},\"warm\":${compact(raw_of(pmc, "warm"))}},\"params\":{\"r\":{${std.text.join(rs, ",")}},\"svSd\":${js_num(c.gk.sd)}},\"fair\":{\"main\":\"over\",\"yes\":$fyes,\"yesFrom\":$ffrom},\"ledger\":$ledger_out,\"record\":null,\"games\":${pr.json},\"skipped\":${pr.skipped},\"mm\":{\"v\":1,\"stat\":\"pts\",\"line\":0.5,\"list\":0.015,\"tag\":0.035,\"club\":3,\"ctx\":${js_num(c.sk[2].ctx)}}}"
     let _o = std.sys.Fs.write(core_f, std.bytes.of_str(out)) catch { _ => { return 1 } }
     std.sys.Stdio.eprintln("props (Blood) ms: load ${(t1 - t0) / 1000000}, walks and projections ${(t2 - t1) / 1000000}, ledger ${(t3 - t2) / 1000000}")
     0

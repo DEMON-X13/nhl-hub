@@ -1042,8 +1042,8 @@ pub fn players_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.
     let pull = f_of(mc, "pull", 0.0)
     let prev_text = if std.sys.Fs.exists(out_f) ?? false { read(out_f) } else { "" }
     if prev_text.is_empty() || (std.sys.Env.arg(1) ?? "") == "fit" {
-        std.sys.Stdio.eprintln("players (Blood): the fit is not ported; run node tools/players.js fit")
-        return 1
+        std.sys.Stdio.eprintln("players (Blood): no players.json yet, or a refit: that is the JavaScript's")
+        return 3
     }
     let pb = std.bytes.of_str(prev_text)
     let pc = std.json.Cursor.new(pb.view_of())

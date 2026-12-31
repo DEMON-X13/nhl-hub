@@ -1446,7 +1446,7 @@ ul.gs-mm li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;
 </div>
 <script>
 'use strict';
-const APP_BUILD = 'nhl v39 · 2026-12-31';
+const APP_BUILD = 'nhl v40 · 2026-12-31';
 const STATE_URL = 'state.json';
 const ESPN_SB = 'https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/scoreboard';
 const KEY = 'nhl_v1';
@@ -3174,7 +3174,7 @@ function topRow(L, rank, inB, both) {
   const on = inB.has(L.id), bet = topBet(L), cell = (c, v, k, t) => `<span class="pb-fig" data-c="${c}"${t ? ` title="${esc(t)}"` : ''}><b>${v}</b><small>${k}</small></span>`;
   return `<li class="pb-trow${on ? ' on' : ''}" data-id="${esc(L.id)}" data-rank="${rank}"><span class="pb-trk">${rank}</span>
     <span class="nm">${legWho(L)}${esc(topWho(L))}${bet ? `<small>${esc(bet)}</small>` : ''}<small class="pb-tg">${esc(L.mu)} · ${esc(both ? dayClock(L.start) : timeOf(L.g))}</small></span>
-    <span class="pb-figs">${cell('price', fmtOdds(L.price), 'price')}${cell('proj', projHtml(L), 'projected')}${cell('fair', L.fair === null ? '–' : whole(L.fair), L.fairEst ? 'fair, est.' : 'fair', "DraftKings' fair chance: its price with the margin taken out")}${cell('model', whole(L.p), L.prop ? 'props model' : 'model', L.prop ? 'the props model, on trial' : "the site's model")}${cell('wins', '+' + money(L.dec - 1), 'wins on $1')}</span>
+    <span class="pb-figs">${cell('price', fmtOdds(L.price), 'price')}${cell('proj', projHtml(L), 'projected')}${cell('fair', L.fair === null ? '–' : whole(L.fair), L.fairEst ? 'fair, est.' : 'fair', "DraftKings' fair chance: its price with the margin taken out")}${cell('model', whole(L.p), L.prop ? 'props model' : 'model', L.prop ? 'the props model' : "the site's model")}${cell('wins', '+' + money(L.dec - 1), 'wins on $1')}</span>
     <button type="button" class="t30-add" data-leg="${esc(L.id)}" aria-pressed="${on}" aria-label="${esc(`${on ? 'In your parlay: take out' : 'Add'} ${legName(L)}, ${fmtOdds(L.price)}, ${L.prop ? 'props model' : 'model'} ${whole(L.p)}`)}">${on ? 'Added' : 'Add'}</button></li>`;
 }
 /* the sort of each part (nhl v33, the NFL's v147: Player lines and Game bets each its own), this page load's alone and never stored: a column
@@ -3197,7 +3197,7 @@ function topHead(sec) {
     const say = rk ? "Sort by rank, the list's own order" : `Sort by ${lbl.toLowerCase()}${on ? `, ${s.dir > 0 ? 'highest' : 'lowest'} first: press again for ${s.dir > 0 ? 'lowest' : 'highest'} first` : ''}`;
     return `<button type="button" class="pb-sth${on ? ' on' : ''}" data-sort="${k}" data-sec="${sec}" aria-pressed="${on}" aria-label="${esc(say)}" title="${esc(ttl ? `${ttl}. ${say}` : say)}">${lbl}${ar ? `<span class="pb-tharr" aria-hidden="true">${ar}</span>` : ''}</button>`;
   };
-  return `<div class="pb-thead" data-sec="${sec}" role="group" aria-label="Sort the ${gm ? 'game bets' : 'player lines'}">${btn('rank', '#')}<span class="pb-thnm">${gm ? 'Bet' : 'Player'}</span><span class="pb-thcs">${SORT_COLS.map(([k, l]) => btn(k, l, k === 'model' && !gm ? 'props model, on trial' : '')).join('')}</span><span class="pb-thad" aria-hidden="true"></span></div>`;
+  return `<div class="pb-thead" data-sec="${sec}" role="group" aria-label="Sort the ${gm ? 'game bets' : 'player lines'}">${btn('rank', '#')}<span class="pb-thnm">${gm ? 'Bet' : 'Player'}</span><span class="pb-thcs">${SORT_COLS.map(([k, l]) => btn(k, l, k === 'model' && !gm ? 'props model' : '')).join('')}</span><span class="pb-thad" aria-hidden="true"></span></div>`;
 }
 function renderPb() {
   const prev = PB_CUR, C = PB_CUR = pbCompute(), { sl, ui, pool, top } = C;
@@ -3382,7 +3382,7 @@ const legRuleText = (t, res) => { const [, , n, floor] = t; return !floor ? 'lik
 const legRuleTitle = (t, res) => { const [, , n, floor] = t; return !floor ? 'The likeliest 2-leg parlay by the model' : res.likeliest ? `No ${n}-leg parlay lands ${Math.round(floor * 100)}% of the time by the model: the likeliest ${n} legs` : `The ${n}-leg parlay with the best return (the model's chance times the payout) that lands at least ${Math.round(floor * 100)}% of the time by the model`; };
 const v30Tier = id => PB_TIERS_V30.find(x => x[0] === id);
 const lvRuleText = (id, res) => res.pick ? `likeliest · ${toAm(res.minDec)}+` : legRuleText(v30Tier(id), res);
-const lvRuleTitle = (id, res) => res.pick ? `The likeliest parlay by ${res.chance === 'fair' ? "DraftKings' fair chance" : "the site's model (the props model, on trial, on player lines)"} paying at least ${toAm(res.minDec)}: $1 returns ${stakeShort(res.minDec)} or more` : legRuleTitle(v30Tier(id), res);
+const lvRuleTitle = (id, res) => res.pick ? `The likeliest parlay by ${res.chance === 'fair' ? "DraftKings' fair chance" : "the site's model (the props model on player lines)"} paying at least ${toAm(res.minDec)}: $1 returns ${stakeShort(res.minDec)} or more` : legRuleTitle(v30Tier(id), res);
 const lvRule = (id, res) => `<span class="pb-rule" title="${esc(lvRuleTitle(id, res))}">${esc(lvRuleText(id, res))}</span>`;
 /* the three numbers of a level (nhl v31, the NFL's): DraftKings' fair chance (", est." with a Yes price) and what $1 on it is expected
    to return at that chance, fair x price - 1 in whole percent, rose below 0; under them the model's chance the level was ranked on
@@ -3390,7 +3390,7 @@ const lvRule = (id, res) => `<span class="pb-rule" title="${esc(lvRuleTitle(id, 
    price, plain; what the bet amount pays */
 const spEv = (fair, dec) => { const ev = fair * dec - 1, r = Math.round(ev * 100); return `<div class="s pb-ev${r < 0 ? ' neg' : ''}" title="At DraftKings' fair chance: $1 returns $${(1 + ev).toFixed(2)} on average">expected ${r < 0 ? '−' : r > 0 ? '+' : ''}${Math.abs(r)}%</div>`; };
 const spNums = (res, pays, prop, est) => { const { p, fair, dec } = res; return `<div class="pb-nums">
-      <div class="pb-n pb-chance"><div class="v">${fair === null ? whole(p) : whole(fair)}</div><div class="k">${fair === null ? "model's chance" : 'fair chance'}${fair !== null && est ? ', est.' : ''}</div>${fair === null ? '<div class="s">no fair chance</div>' : spEv(fair, dec) + (res.chance === 'fair' ? '' : `<div class="s">${prop ? `model ${whole(p)}, <span class="nw">props on trial</span>` : `model says ${whole(p)}`}</div>`)}</div>
+      <div class="pb-n pb-chance"><div class="v">${fair === null ? whole(p) : whole(fair)}</div><div class="k">${fair === null ? "model's chance" : 'fair chance'}${fair !== null && est ? ', est.' : ''}</div>${fair === null ? '<div class="s">no fair chance</div>' : spEv(fair, dec) + (res.chance === 'fair' ? '' : `<div class="s">${prop ? `model ${whole(p)}` : `model says ${whole(p)}`}</div>`)}</div>
       <div class="pb-n"><div class="v">${toAm(dec)}</div><div class="k">price</div></div>
       ${pays}
     </div>`; };
@@ -3408,7 +3408,7 @@ function spCard(t, res, D, inB, drawnIds) {
   const stake = pbStake(), all = sameLegs(drawnIds, res.legs.map(L => L.id));
   /* DraftKings' fair chance under the price, the NFL's (est. on a Yes price): the legs' figures multiply to the card's fair chance; both
      chances, named, on the row's title and in the Add's name */
-  const rows = res.legs.map(L => { const on = inB.has(L.id), ch = legChances(L, true) + (L.prop ? ' (on trial)' : ''), tot = L.kind === 'ou' && !L.prop;
+  const rows = res.legs.map(L => { const on = inB.has(L.id), ch = legChances(L, true), tot = L.kind === 'ou' && !L.prop;
     return `<li class="pb-tl" data-id="${esc(L.id)}" title="${esc(ch)}">
       <span class="nm">${spWho(legWho(L), tot ? L.bet : L.who, mmLegTag(L))}${spUnder(tot ? '' : L.bet, L.mu, timeOf(L.g))}</span>
       <span class="pr">${fmtOdds(L.price)}<em>${spFairEm(L.fair, L.fairEst)}</em></span>
@@ -3472,7 +3472,7 @@ function spLockedCard(t, e) {
     /* the club or player and the bet, as an open level shows them */
     const name = L.kind === 'prop' ? (L.name || `ESPN athlete ${L.pid}`) : L.kind === 'ou' ? `${L.side === 'over' ? 'Over' : 'Under'} ${L.line} goals` : side ? T(side).short : (L.side === 'home' ? ab[1] : L.side === 'away' ? ab[0] : '') || 'A club';
     const what = L.kind === 'prop' ? propBet(L.stat, L.mk, L.side, +L.line, L.k) : L.kind === 'ml' ? 'To win' : L.kind === 'pl' ? `Puck line ${fmtLine(L.line)}` : '';
-    const ch = `fair ${L.fair === null ? '—' : whole(L.fair)}${L.kind === 'prop' && L.mk === 'yes' ? ' est.' : ''} · ${L.kind === 'prop' ? 'props model' : 'model'} ${whole(L.p)}${L.kind === 'prop' ? ' (on trial)' : ''}`;
+    const ch = `fair ${L.fair === null ? '—' : whole(L.fair)}${L.kind === 'prop' && L.mk === 'yes' ? ' est.' : ''} · ${L.kind === 'prop' ? 'props model' : 'model'} ${whole(L.p)}`;
     return `<li class="pb-tl" data-id="${esc(L.id)}" data-grade="${gr || 'pending'}" title="${esc(ch)}">
       <span class="nm">${spWho(who, name, mmLegTag(L))}${spUnder(what, mu, '')}</span>
       <span class="pr">${fmtOdds(L.price)}<em>${spFairEm(L.fair, L.kind === 'prop' && L.mk === 'yes')}</em></span>
@@ -3852,12 +3852,12 @@ function renderBuilder(legs) {
      expected to return at it, the model's chance under; the price (est. on a same-game parlay, the legs multiplied under it) and the fair
      price; what it pays. A price you typed takes DraftKings' place in what it pays and is said so */
   const all = n === 1 ? 'it lands' : `all ${n} land`, sgn = v => v < -0.0005 ? '−' : v > 0.0005 ? '+' : '';
-  const modelS = q.p === null ? '' : q.props ? `model ${pct1(q.p)}, props model on trial` : `model says ${pct1(q.p)}`;
+  const modelS = q.p === null ? '' : q.props ? `model ${pct1(q.p)}` : `model says ${pct1(q.p)}`;
   let b1;
   if (q.fair !== null) {
     const ev = q.fair * useDec - 1, amt = q.stake * ev;
     b1 = `<b>${pct1(q.fair)}</b><span>fair chance ${all}${q.fairEst ? ', est.' : ''}</span><small class="pb-ev" title="At DraftKings' fair chance, on the price this pays">expected ${sgn(amt)}${money(Math.abs(amt))} on ${stakeShort(q.stake)} (${sgn(ev * 100)}${Math.abs(ev * 100).toFixed(1)}%)</small><small>${esc(modelS || 'no model chance on every leg')}</small>`;
-  } else if (q.p !== null) b1 = `<b>${pct1(q.p)}</b><span>model's chance ${all}</span><small>No fair chance: it needs both of DraftKings' prices on every leg${q.props ? '; props model on trial' : ''}</small>`;
+  } else if (q.p !== null) b1 = `<b>${pct1(q.p)}</b><span>model's chance ${all}</span><small>No fair chance: it needs both of DraftKings' prices on every leg</small>`;
   else b1 = `<b>${pct1(q.imp)}</b><span>the price's chance ${all}</span><small>no fair or model chance on every leg</small>`;
   const bookLab = allDK ? "DraftKings' price" : "the book's price", fairPx = q.fair !== null && q.fair > 0 ? `<small>fair price ${toAm(1 / q.fair)}</small>` : '';
   const b2 = bk !== null ? `<b>${fmtOdds(bk)}</b><span>your price</span><small>${allDK ? 'DraftKings' : 'the book'} ${q.am}${q.est ? ' est.' : ''}</small>${fairPx}`
@@ -4028,7 +4028,7 @@ function cardOf(legs, origin, fromBuilder) {
   /* DraftKings' fair chance first, the model's beside it (with a player leg the props model's part is on trial: never "model says"),
      then the chance the price implies; a same-game price is an estimate, and says so on the card, its image and its Share text */
   const priceSays = `the price says ${pct1(px.imp)}${est ? ' (est.)' : ''}`;
-  const modelBit = q.p === null ? '' : `model ${pct1(q.p)}${q.props ? ' (props model on trial)' : ''}`;
+  const modelBit = q.p === null ? '' : `model ${pct1(q.p)}`;
   const fairTxt = q.fair === null ? null : `Fair chance all ${n} land ${pct1(q.fair)}${q.fairEst ? ' (est.)' : ''}`;
   /* nhl v33, the NFL's line: the fair chance, what $1 is expected to return at it on the price, the price's own chance; the model's after it
      (the levels and the Top 50 rank on it) */
@@ -4983,12 +4983,12 @@ function playerBody(x, g, sc, locked, inB) {
     else if (sc.fin && !box) h += `<p class="noline">${boxWord(g)}.</p>`;      // a final the state has no box score for: his projection, nothing graded
     return h + '</div>';
   }
-  const addOk = !!inB && [g.home, g.away].includes(x.team) && !!x.grp, nm = x.name || `ESPN athlete ${x.id}`, modelT = "the props model's chance (on trial)";
+  const addOk = !!inB && [g.home, g.away].includes(x.team) && !!x.grp, nm = x.name || `ESPN athlete ${x.id}`, modelT = "the props model's chance";
   for (const stat of GRP_STATS[x.grp] || PROP_STATS) {
     const D = x.proj[stat], M = x.main[stat], dist = D ? ppDist(D) : null;
     const Y = (x.yes[stat] || []).filter(y => !M || y.k !== Math.floor(M.L) + 1).sort((a, b) => a.k - b.k);
     if (!D && !M && !Y.length) continue;
-    h += `<div class="statblk" data-pp-stat="${stat}"><h4>${STAT_LBL[stat]}${D ? ` <em title="the props model's projection (on trial)">projected ${ppMu(stat, D.mu)}</em>` : ''}${M ? `<em class="mline">DraftKings line ${M.L}</em>` : ''}</h4>`;
+    h += `<div class="statblk" data-pp-stat="${stat}"><h4>${STAT_LBL[stat]}${D ? ` <em title="the props model's projection">projected ${ppMu(stat, D.mu)}</em>` : ''}${M ? `<em class="mline">DraftKings line ${M.L}</em>` : ''}</h4>`;
     if (!M && !Y.length) { h += '<p class="noline" data-noline>No DraftKings line yet.</p></div>'; continue; }
     h += '<table class="rungs"><tbody>';
     if (M) for (const side of ['over', 'under']) {

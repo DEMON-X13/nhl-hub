@@ -226,7 +226,7 @@ clubs' colours, the confidence band HIGH 65%+, MED 60-64, LOW 55-59, 50/50 with 
 predicted score, where the game stands in two whole parts that wrap and are never cut, ESPN's word for a game it has called off,
 "no call yet" for a game the state has not called; no bet, price or control of its own; the list drawn again only when its markup
 changed; a day shown read once from ESPN where it has a game under way); THE GAME'S PAGE (nhl v27, `#gameModal`: `openGame`, `renderGame`, `gameHeadCard`, `gameBetsCard`, `rungRow`, `rosterFor`,
-`playerBody`, `gpStatus`, `trialPill`, `legTap`, `ppAdd`), the NFL hub's game page in hockey's numbers, where the Player props window,
+`playerBody`, `gpStatus`, `legTap`, `ppAdd`), the NFL hub's game page in hockey's numbers, where the Player props window,
 the card's bet chips, who is out and the Lineups drawer were: a window over the page (the whole screen on a phone), its bar (Close,
 the props model's trial as one pill, All skaters), Find a player, Refresh odds with the game's own status line (whose line and
 when, the last press's word on this game, its player lines; the score's strip once the puck has dropped), the head's six cells,

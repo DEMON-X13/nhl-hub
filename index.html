@@ -1446,7 +1446,7 @@ ul.gs-mm li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;
 </div>
 <script>
 'use strict';
-const APP_BUILD = 'nhl v38 · 2026-12-31';
+const APP_BUILD = 'nhl v39 · 2026-12-31';
 const STATE_URL = 'state.json';
 const ESPN_SB = 'https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/scoreboard';
 const KEY = 'nhl_v1';
@@ -5031,17 +5031,6 @@ function gpStatus(g) {
   if (ODDS.failed && ODDS.failed.includes(g.date)) parts.push("couldn't reach ESPN");
   return parts.join(' · ') + '.';
 }
-/* the props model's trial, once, in the bar: a state (on trial, failed, passed), the ledger's running numbers on its title; never a
-   verdict, or a word of passing, before the bar is decided */
-function trialPill() {
-  if (!S.props) return '';
-  const Lg = isObj(S.props.ledger) ? S.props.ledger : null, f4 = v => (+v).toFixed(4), n = v => (+v || 0).toLocaleString('en-US');
-  const graded = Lg ? `${n(Lg.compared)} of ${n(Lg.of)} DraftKings main lines graded` : '';
-  const nums = Lg && isObj(Lg.model) && isObj(Lg.market) ? `; log loss: model ${f4(Lg.model.logloss)}, DraftKings ${f4(Lg.market.logloss)}` : '';
-  if (Lg && Lg.decision === 'FAIL') return `<span class="pill bad" id="ppTrial" title="${esc(`The props model did not beat DraftKings' own prices: ${graded}${nums}.`)}">props model: failed its trial</span>`;
-  if (Lg && Lg.decision === 'PASS') return `<span class="pill ok" id="ppTrial" title="${esc(`${graded}${nums}.`)}">props model: passed its trial</span>`;
-  return `<span class="pill warn" id="ppTrial" title="${esc(`Not yet shown to beat DraftKings' own prices.${graded ? ` ${graded}${nums}; the verdict comes at ${n(Lg.of)}.` : ''}`)}">props model on trial</span>`;
-}
 /* a player's role beside his name: a skater's position and expected minutes; a goalie's G and how he was chosen (DailyFaceoff's
    word, or the model's own rule in its own words), the whole of it on the title */
 function gpRole(x) {
@@ -5065,7 +5054,7 @@ function renderGame() {
     GP.sig = sig; GP.why = null; }
   const all = GP.all || !!GP.q.trim(), R = rosterFor(g, all), rd = PROPS.games[g.id];
   const inB = !locked && rd && rd.status === 200 ? new Set(builderLegs(false).filter(L => L.prop && L.game === g.id).map(L => L.id)) : null;
-  let html = `<div class="bar"><button type="button" class="btn quiet" id="backBtn">✕ Close</button><span class="grow"></span>${ppProj(g.id) ? trialPill() : ''}<label class="muted"><input type="checkbox" id="allCb"${GP.all ? ' checked' : ''}> All skaters</label></div>`;
+  let html = `<div class="bar"><button type="button" class="btn quiet" id="backBtn">✕ Close</button><span class="grow"></span><label class="muted"><input type="checkbox" id="allCb"${GP.all ? ' checked' : ''}> All skaters</label></div>`;
   html += `<div class="gsearch"><input type="search" id="gameSearch" placeholder="Find a player" aria-label="Find a player in this game" autocomplete="off" value="${esc(GP.q)}"></div>`;
   if (!locked) html += `<div class="espn-ctl"><button type="button" class="btn quiet espn-btn" id="ppRefreshOdds" data-odds aria-describedby="ppOddsNote" aria-busy="${ODDS.busy}"${ODDS.busy ? ' aria-disabled="true"' : ''} title="Read DraftKings' lines and player props from ESPN now, in this browser. Free. Nothing is saved: a reload brings back the published page.">Refresh odds</button><span class="espn-st" id="ppOddsNote" role="status" aria-live="polite">${ODDS.busy ? 'reading…' : esc(gpStatus(g))}</span></div>`;
   if (locked) {

@@ -4760,14 +4760,8 @@ function gpStatusS(g, rd, ms, failed, P, lv) {
 /* a finished game the state has no box score for: not read yet, or older than the box scores the state carries */
 const boxWordS = g => S.box && S.box.from && g.date < S.box.from ? 'Box score no longer carried' : 'Box score not read yet';
 const gpBoxOnS = g => !!(S.box && isO(S.box.games) && isO(S.box.games[g.id]));
-function gpTrialS() {
-  if (!S.props) return null;
-  const Lg = isO(S.props.ledger) ? S.props.ledger : null, f4 = v => (+v).toFixed(4), n = v => (+v || 0).toLocaleString('en-US');
-  const graded = Lg ? `${n(Lg.compared)} of ${n(Lg.of)} DraftKings main lines graded` : '', nums = Lg && isO(Lg.model) && isO(Lg.market) ? `; log loss: model ${f4(Lg.model.logloss)}, DraftKings ${f4(Lg.market.logloss)}` : '';
-  if (Lg && Lg.decision === 'FAIL') return { cls: 'bad', t: 'props model: failed its trial', title: `The props model did not beat DraftKings' own prices: ${graded}${nums}.` };
-  if (Lg && Lg.decision === 'PASS') return { cls: 'ok', t: 'props model: passed its trial', title: `${graded}${nums}.` };
-  return { cls: 'warn', t: 'props model on trial', title: `Not yet shown to beat DraftKings' own prices.${graded ? ` ${graded}${nums}; the verdict comes at ${n(Lg.of)}.` : ''}` };
-}
+/* nhl v39: the trial's pill went (the owner's "take it off", 31 December 2026): no page shows one */
+function gpTrialS() { return null; }
 /* the head's three: the biggest projected points, shots on goal and saves; a final with no projection its box score's leaders */
 function gpLeadS(g, rd, sc, started) {
   const people = [...gpPeopleS(g, rd).values()].filter(x => x.mine), top = st => people.filter(x => x.proj[st]).sort((a, b) => b.proj[st].mu - a.proj[st].mu || sStr(a.id, b.id))[0];
@@ -5293,8 +5287,8 @@ async function gamePageChecks() {
       }
       both((St, a) => { if (a.dk) St.props.games[a.id].dk = a.dk; else delete St.props.games[a.id].dk; }, { id: GP1.id, dk: dk0 || null }); w.eval('ppSeed()');
       /* the trial decided, and no ledger: the pill's three states */
-      for (const dec of ['FAIL', 'PASS']) { both((St, v) => { St.props.ledger = Object.assign({}, St.props.ledger, { decision: v }); }, dec); hold(gById(GP1.id), `the trial decided ${dec}: the pill says so, and only then`); }
-      both(St => { delete St.props.ledger; }); hold(gById(GP1.id), 'with no ledger in the state the pill still says the props model is on trial');
+      for (const dec of ['FAIL', 'PASS']) { both((St, v) => { St.props.ledger = Object.assign({}, St.props.ledger, { decision: v }); }, dec); hold(gById(GP1.id), `the trial decided ${dec}: still no pill`); }
+      both(St => { delete St.props.ledger; }); hold(gById(GP1.id), 'with no ledger in the state: no pill');
       both((St, v) => { St.props.ledger = v; }, real.props.ledger || null); if (!real.props.ledger) both(St => { delete St.props.ledger; });
       /* the puck drops with the page open: the watch draws it again, the boxes go and the strip comes in; then a score this browser read, then its final in overtime */
       closeBets(d); betsOn(d, gById(GP1.id));

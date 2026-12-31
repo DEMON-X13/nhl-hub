@@ -1344,7 +1344,12 @@ and DraftKings.
   sha `vx`; the game model's own sha `v` and weights unmoved): logit P(home) on the team Elo's log-odds and, each club's moving average
   (the game model's 0.12 and carry 0.3) home less away: goals saved above expected (MoneyPuck's xG against less goals against, the
   whole club's goaltending, not the night's starter), save percentage, 5-on-5 goal differential, expected goals for less against
-  (score-, venue- and flurry-adjusted), net special teams in expected goals (5 on 4 and 4 on 5), the 5-on-5 shot attempts share. **No
+  (score-, venue- and flurry-adjusted), net special teams in expected goals (5 on 4 and 4 on 5), the 5-on-5 shot attempts share, and
+  since nhl v45 (the owner's "incorporate player ELOs and efficiencies while adding their minutes avg and going against another elo
+  oppo") **the player model's log-odds** (`x_pl`: tools/players.js's ratings of every skater and goalie weighted by expected minutes
+  against the other lineup; a final's on the lineup known before it, players.json's `pre`, each club's previous game and goalie, which
+  players.js and Blood's `nhl players` write byte for byte; a game to come's on tonight's lineup, its `upcoming`, with the injury report
+  and DailyFaceoff's goalie; the Elo's where there is none). **No
   market in it**: with DraftKings' line among its inputs it was the line again (walk-forward 0.6642, the market's own 0.6642).
 - **Its search** (nhl v44, the owner's "do the fitting method but move to blood, since i really want to test blood to its max"):
   `node tools/models.js fit` chooses the averages' weight on the newest game (0.04 to 0.2), their carry between seasons (0 to 0.7)
@@ -1360,6 +1365,11 @@ and DraftKings.
   0.6849 (55.5%), this season to 30 December 0.6602 and 58.1% (368-265); on the search's setting 0.6555, 0.6613, 0.6830 and this
   season 0.6608 and 58.9% (373-260), where the call was 0.6549 and 61.1% and DraftKings 61.5%. The finished seasons chose the setting,
   so their walk-forward is flattered; this season is out of sample.
+  With the player model (nhl v45, `vx` 43e7408c9985, the same search setting): walk-forward 0.6548, 0.6606, 0.6834, this season 0.6598
+  and 59.1% (374-259). Tried on the finished seasons and dropped: an averaging weight for each stat (past seasons better, this season
+  0.6645 and 362-271), the night's starter's goals saved above expected (nothing), any one stat left out (expected goals and the shot
+  attempts share carry it). Late goalie and injury news against DraftKings' first line of this season's 545 games (about 28 hours
+  ahead, from the published states): nothing once the starter is the box files' mark (the line moves toward the news, corr. 0.18).
   None of its stats added to the call's model over the line (tested on the same seasons: research/model-x in the project's files).
 - **The call** carries it as `models.mx = { v, pHome }`, frozen with the rest; a final from before it gained its chance once from the
   model's replay (what was known before its puck drop), the smoke's frozen-call check letting only that through. THE GAME MODEL holds

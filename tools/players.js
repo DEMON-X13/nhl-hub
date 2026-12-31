@@ -372,8 +372,9 @@ function main() {
   /* the report: fit seasons, the holdout three ways, and the team Elo on the same games */
   const proj = replay(P, games, elo, 'projected', true);
   const inFit = x => x.season > WARM && x.season < HOLD, inHold = x => x.season === HOLD;
+  const lastR = replay(P, games, elo, 'last', true);
   const report = { fitSeasons: `${WARM + 1}-${HOLD - 1}`, holdout: HOLD, fit: score(proj.recs, inFit), holdoutKnown: score(proj.recs, inHold), holdoutTeam: score(proj.recs, inHold, 'pElo'),
-    holdoutLast: score(replay(P, games, elo, 'last', true).recs, inHold), holdoutActual: score(replay(P, games, elo, 'actual', true).recs, inHold) };
+    holdoutLast: score(lastR.recs, inHold), holdoutActual: score(replay(P, games, elo, 'actual', true).recs, inHold) };
   /* walk-forward: each season from 2024 called by parameters searched on the seasons before it */
   const walk = prev && !refit && prev.report && prev.report.walk ? prev.report.walk : {};
   if (refit) for (const s of seasons.filter(s => s >= 2024 && s <= HOLD)) {
@@ -424,6 +425,9 @@ function main() {
     if (x.last) players[id].last = x.last;      // the day of his last game on the ice (Eastern, the box score's own date)
   }
   const out = { params: P, league: { shots: +LEAGUE.shots.toFixed(2), conv: +LEAGUE.conv.toFixed(4) }, report, asOf: games[games.length - 1].date, season: last, games: games.length, players, teams, upcoming,
+    /* `pre` (nhl v45): every boxed final's chance on the lineup known before it (each club's previous game, its goalie in net then),
+       which Model X reads (tools/models.js): a note beside the ratings, read by no call of this file's */
+    pre: lastR.recs.map(r => [String(r.id), +r.pHome.toFixed(4)]),
     injuries: injMeta, starters: stMeta, generated: prev ? prev.generated : null };
   const same = prev && JSON.stringify(Object.assign({}, prev, { generated: null })) === JSON.stringify(Object.assign({}, out, { generated: null }));
   out.generated = same ? prev.generated : new Date().toISOString().slice(0, 16) + 'Z';

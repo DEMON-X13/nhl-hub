@@ -364,8 +364,10 @@ across a panel's text; on a phone a text box or a select is 16px, so iOS never z
   50/50 rose) with that percentage, so a pill and the bar never disagree, and on its title what the band is and its record
   this season, the call straight up ("HIGH: the model gives its pick 65% or more. Its HIGH picks this season: 41–5.",
   `bandRecs`: the record nhl v23's card had on its pill; since nhl v30 the Pick'em Record's four band tiles are the same records); the **score prediction**, the goals layer's two rates
-  to a tenth, away first (`xgOf`, the game page's expected score), its leader's tag and "by" the difference of the two numbers
-  shown ("even" where level); and **where the game stands** (`slateOutcome`, `slateResult`): "0 : 0" to come; "LIVE" once the
+  as whole goals, away first (nhl v42, the owner's "get rid of the decimals so it reads whole numbers": `wholePred` on `xgOf`, each
+  rounded, and where the rounding leaves the call's pick level or behind, the pick a goal ahead on the two rates' sum rounded, so the
+  row never predicts a tie or the other club's win beside the call; the tenths on its title and on the game page's expected score),
+  its leader's tag and "by" the difference of the two numbers shown; and **where the game stands** (`slateOutcome`, `slateResult`): "0 : 0" to come; "LIVE" once the
   puck has dropped with no score read; "TB leading 2–0" or "Tied 1–1" with the clock under it (a score the job read says "as
   of" its time), lime where the call is ahead and rose where behind; "BUF won 3–2" with "Pick hit" or "Pick missed" (and "·
   OT" or "· SO"); "Final" four hours past a puck drop with no score read; "start moved · call kept" on a start the feed moved
@@ -1435,7 +1437,15 @@ rule under Same-game parlays and player legs below, an estimate, and said so whe
   line's Add, a head) keeps the keyboard's focus. The "N more lines qualify" line, the far-off note and the "no value pick" line went in
   nhl v33.
 - **The levels** (`PB_TIERS`, the Suggested Parlays tab's; `spDay(date)` works a day's on every game of the day still to come
-  and every bet type, and `pbDayLevels` hands the same to the record). Since nhl v31 (12 November 2026, the owner's "match what
+  and every bet type, and `pbDayLevels` hands the same to the record). **Since nhl v42** (31 December 2026, the owner's "our medium and
+  aggressive legs are underperforming ... bc of my previous requirements to make it 4$ and 8$ payouts. can you get rid of that
+  requirement and retro-actively find what you would have picked"): Medium and Aggressive have no least price; they are the likeliest
+  parlay of exactly 3 and 4 legs, one leg a game, whatever it pays (`PB_TIERS` `[id, label, n, 0, 1, size]`, pick `'likeliest-legs'`
+  with its `size`, its rule key `likeliest-legs 3 fair`; without the price their likeliest would be Safe's pair, so the size is what
+  sets them apart), empty where fewer games than its size have a leg that qualifies; Safe is unchanged, the likeliest of 2 to
+  `PB_LV_CAP` (4, nhl v36) legs paying +110 or more, ranked by DraftKings' fair chance (`PB_CHANCE` `'fair'`, nhl v36). Every locked day
+  was taken again by `tools/suggest_rebuild.js` on the new rule (under The suggested parlays' record): Medium 12-53 (-16.09 units) became
+  22-42 (+5.26), Aggressive 6-49 (-6.67) became 14-41 (+15.32), Safe 36-35 (+7.99) as it was. Since nhl v31 (12 November 2026, the owner's "match what
   the NFL hub has ... all the betting stuff", with his calls on the ranking chance and the record): the NFL hub's prices and its
   any-size rule, `PB_TIERS` `[id, label, 2, 0, minDec]`: each level the likeliest parlay of 2 to `PB_LV_CAP` (12) legs, one leg a
   game, whose legs' prices multiplied pay its least price, Safe +110 or more ($1 returns $2.10), Medium +300 ($4), Aggressive +700
@@ -1599,6 +1609,8 @@ nhl v15 on the NFL hub's (`props/build/suggest_ledger.js`), with hockey's unit, 
   DraftKings' prices as read then), `src: 'replay'`, graded on every box score of the season; the header today's rule alone. On the
   rebuild Safe went 36-35 (+7.99 units), Medium 12-53 (-16.09), Aggressive 6-49 (-6.67), where the record as taken was 33-38, 16-50 and
   4-56. Like the Pick'em's re-pick it is hindsight on the models (both were chosen on data through these days), the prices are not.
+  Run again the same day for nhl v42's rule (Medium the likeliest 3 legs, Aggressive 4, no least price): Safe 36-35 (+7.99), Medium
+  22-42 (+5.26), Aggressive 14-41 (+15.32), 73 days.
 - **The ledger**, `data/suggest_ledger.json`, written by the job only (a record: a hand edit rewrites history), one day a line.
   `node tools/suggest.js --check` and the smoke's THE SUGGESTED PARLAYS' RECORD hold it (`NHL_SUGGEST` and `NHL_PREV_SUGGEST` point the smoke at another ledger
   and another last one, as simulate.js does, its invented seasons each keeping a record of its own): a day locked in the last commit's ledger

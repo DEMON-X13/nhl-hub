@@ -55,15 +55,15 @@ const clone = x => JSON.parse(JSON.stringify(x));
 const r4 = x => Math.round(x * 1e4) / 1e4, decOf = am => am > 0 ? 1 + am / 100 : 1 + 100 / -am;
 const leg = (id, price, p, fair) => ({ id, game: id.split('|')[0], kind: id.split('|')[2], side: id.split('|')[1], line: id.endsWith('|ml') ? null : id.endsWith('|pl') ? (id.includes('|home|') ? -1.5 : 1.5) : 5.5, price, other: -price, p, fair, edge: 0.06, thin: false, mu: 'A @ B', start: '2026-10-20T23:00:00Z' });
 const prods = legs => ({ legs, p: r4(legs.reduce((a, x) => a * x.p, 1)), fair: r4(legs.reduce((a, x) => a * x.fair, 1)), dec: r4(legs.reduce((a, x) => a * decOf(x.price), 1)) });
-const MIN = { safe: 2.1, med: 4, aggr: 8 };
+const MIN = { safe: 2.1, med: 1, aggr: 1 }, SIZE = { med: 3, aggr: 4 };      // nhl v42: Medium and Aggressive the likeliest 3 and 4 legs
 const tier = legs => Object.assign(prods(legs), { likeliest: false });                                   // a level of the v30 rule
-const newTier = (legs, id) => Object.assign(prods(legs), { pick: 'likeliest-any', minDec: MIN[id], chance: 'model' });   // of nhl v31's
+const newTier = (legs, id) => Object.assign(prods(legs), SIZE[id] ? { pick: 'likeliest-legs', minDec: MIN[id], chance: 'model', size: SIZE[id] } : { pick: 'likeliest-any', minDec: MIN[id], chance: 'model' });   // of nhl v31's, sized since v42
 const two = gs => [leg(`${gs[0]}|home|ml`, -150, 0.66, 0.58), leg(`${gs[1]}|over|ou`, -110, 0.56, 0.5)];
 const three = gs => two(gs).concat([leg(`${gs[2]}|away|pl`, -200, 0.72, 0.64)]);
-const long = gs => [leg(`${gs[0]}|away|ml`, 120, 0.48, 0.44), leg(`${gs[1]}|over|ou`, 150, 0.46, 0.38), leg(`${gs[2]}|home|pl`, 100, 0.5, 0.48)];
+const long = gs => [leg(`${gs[0]}|away|ml`, 120, 0.48, 0.44), leg(`${gs[1]}|over|ou`, 150, 0.46, 0.38), leg(`${gs[2]}|home|pl`, 100, 0.5, 0.48), leg(`${gs[3]}|under|ou`, 110, 0.5, 0.45)];
 const v30day = (d, gs, src) => ({ date: d, lock: `${d}T23:00:00.000Z`, taken: `${d}T16:00:00.000Z`, src: src || 'job', games: gs, tiers: { safe: tier(two(gs)), med: tier(three(gs)), aggr: null } });
 const newDay = (d, gs) => ({ date: d, lock: `${d}T23:00:00.000Z`, taken: `${d}T16:00:00.000Z`, src: 'job', games: gs, tiers: { safe: newTier(two(gs), 'safe'), med: newTier(three(gs), 'med'), aggr: newTier(long(gs), 'aggr') } });
-const G = d => [1, 2, 3].map(i => `40180000${{ 19: 0, 20: 1, 21: 2, 22: 3 }[+d.slice(8)]}${i}`);
+const G = d => [1, 2, 3, 4].map(i => `40180000${{ 19: 0, 20: 1, 21: 2, 22: 3 }[+d.slice(8)]}${i}`);
 const pending = [];                                       // the checks on the step that run before the end-to-end ones
 {
   const fin = (id, date, hs, as) => ({ id, date, state: 'final', hs, as });
@@ -97,7 +97,7 @@ const pending = [];                                       // the checks on the s
   const eS = s.tiers.safe.eras, eA = s.tiers.aggr.eras;
   chk(JSON.stringify(Object.keys(eS).sort()) === JSON.stringify(['likeliest-any 2.1 model', 'v30']) && eS.v30.from === '2026-10-19' && eS.v30.to === '2026-10-20' && eS.v30.graded === 2 && eS.v30.won === 1 && eS.v30.lost === 1
     && Math.abs(eS.v30.units - (d19.safe.dec - 2)) < 1e-4 && eS['likeliest-any 2.1 model'].from === '2026-10-21' && eS['likeliest-any 2.1 model'].won === 1 && Math.abs(eS['likeliest-any 2.1 model'].units - (d21.safe.dec - 1)) < 1e-4
-    && JSON.stringify(Object.keys(eA)) === JSON.stringify(['likeliest-any 8 model']) && eA['likeliest-any 8 model'].lost === 1 && Math.abs(eA['likeliest-any 8 model'].exp_fair - d21.aggr.fair) < 1e-4,
+    && JSON.stringify(Object.keys(eA)) === JSON.stringify(['likeliest-legs 4 model']) && eA['likeliest-legs 4 model'].lost === 1 && Math.abs(eA['likeliest-legs 4 model'].exp_fair - d21.aggr.fair) < 1e-4,
     `each level's eras keep the rules apart (${JSON.stringify(eS)})`);
   chk(['graded', 'won', 'lost', 'push'].every(k => ['safe', 'med', 'aggr'].every(id => Object.values(s.tiers[id].eras).reduce((a, E) => a + E[k], 0) === s.tiers[id][k])), 'the eras add up to each level\'s whole record');
   chk(JSON.stringify(s.change) === JSON.stringify({ at: '2026-10-20T20:00:00.000Z', from: '2026-10-21' }) && SG.summarize(Object.assign(SG.blank(), { days: L.days }), 2027).change === null, `the change: the publish that moved the header and the first day by the new rule; none on a ledger begun under it (${JSON.stringify(s.change)})`);
@@ -124,9 +124,11 @@ const pending = [];                                       // the checks on the s
     ['a leg left to settle that the state settles', /the state gives/, X => { X.days['2026-10-20'].grade.med.legs[2] = null; X.days['2026-10-20'].grade.med = SG.levelOf(X.days['2026-10-20'].tiers.med, X.days['2026-10-20'].grade.med.legs); }],
     ['other levels', /by either rule/, X => { X.tiers = X.tiers.concat([['xtrm', 'Extreme', 2, 0, 16]]); }],
     /* nhl v31: each level by its own rule, the eras never mixed, no going back */
-    ['a 13-leg level of the new rule', /13 legs, not 2 to 12/, X => { D22(X).games = G13; D22(X).tiers.aggr = newTier(G13.map(g => leg(`${g}|home|ml`, -110, 0.6, 0.5)), 'aggr'); }],
-    ['a level under its least price', /under its least price 8/, X => { D22(X).tiers.aggr = newTier(two(G('2026-10-22')), 'aggr'); }],
-    ['the wrong least price for its level', /its least price 2.1, not Medium's 4/, X => { D22(X).tiers.med.minDec = 2.1; }],
+    ['a 13-leg level of the new rule', /13 legs, not 2 to 12/, X => { D22(X).games = G13; D22(X).tiers.safe = newTier(G13.map(g => leg(`${g}|home|ml`, -110, 0.6, 0.5)), 'safe'); }],
+    ['a sized level of another size', /3 legs, not its size 4/, X => { D22(X).tiers.aggr = newTier(three(G('2026-10-22')), 'aggr'); }],
+    ['a sized level with no size', /its size undefined, not Medium's 3/, X => { delete D22(X).tiers.med.size; }],
+    ['a level under its least price', /under its least price 2.1/, X => { const g = G('2026-10-22'); D22(X).tiers.safe = newTier([leg(`${g[0]}|home|ml`, -300, 0.7, 0.7), leg(`${g[1]}|over|ou`, -300, 0.7, 0.7)], 'safe'); }],
+    ['the wrong least price for its level', /its least price 2.1, not Medium's 1/, X => { D22(X).tiers.med.minDec = 2.1; }],
     ['a pick with no chance', /ranked by undefined/, X => { delete D22(X).tiers.safe.chance; }],
     ['a fair chance not its legs\'', /fair chance 0.9 is not its legs'/, X => { D22(X).tiers.safe.fair = 0.9; }],
     ['an entry mixing the two rules', /mixing the two rules/, X => { D22(X).tiers.med = tier(three(G('2026-10-22'))); }],
@@ -203,7 +205,7 @@ const pending = [];                                       // the checks on the s
         const L1 = SG.readLedger(path.join(dirV, 'suggest_ledger.json')), e = L1.days[D];
         chk(JSON.stringify(L1.tiers) === JSON.stringify(SG.TIERS) && JSON.stringify(L1.tiersBefore) === JSON.stringify(SG.TIERS_V30) && L1.changed === S0.published && L1.v === 1,
           `the first run of the new page moves the ledger's header itself: tiers, tiersBefore, changed ${L1.changed}, v still 1`);
-        chk(!!e && e.taken === S0.published && SG.ruleOfEntry(e) === 'new' && JSON.stringify([e.games, e.tiers]) === JSON.stringify([want.games, want.tiers]) && SG.TIERS.every(([id, , , , m]) => !e.tiers[id] || (e.tiers[id].pick === 'likeliest-any' && e.tiers[id].minDec === m && e.tiers[id].chance === ((want.tiers || {})[id] || {}).chance && e.tiers[id].likeliest === undefined)),
+        chk(!!e && e.taken === S0.published && SG.ruleOfEntry(e) === 'new' && JSON.stringify([e.games, e.tiers]) === JSON.stringify([want.games, want.tiers]) && SG.TIERS.every(([id, , , , m, n]) => !e.tiers[id] || (e.tiers[id].pick === (n ? 'likeliest-legs' : 'likeliest-any') && e.tiers[id].minDec === m && e.tiers[id].size === (n || undefined) && e.tiers[id].chance === ((want.tiers || {})[id] || {}).chance && e.tiers[id].likeliest === undefined)),
           `${D}, taken by the v30 rule and still open, is rewritten by the new rule, the page's own levels, each carrying its rule (${e ? SG.TIERS.map(([id]) => e.tiers[id] ? `${id} ${SG.ruleKey(e.tiers[id])}` : `${id} none`).join(', ') : 'gone'})`);
         if (old) chk(JSON.stringify(L1.days[old]) === JSON.stringify(L0.days[old]), `${old}, locked by the v30 rule, is kept byte for byte`);
         else console.log('  the real record has no locked day of the v30 rule: the byte-for-byte check is not tried');

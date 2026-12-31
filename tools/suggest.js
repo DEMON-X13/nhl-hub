@@ -39,11 +39,13 @@ const { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 /* the levels (nhl v31): [id, label, the least legs, no floor, the least decimal], each the likeliest parlay of 2 to CAP legs paying
    the least decimal; TIERS_V30 the rule before, [id, label, legs, the floor] */
-const TIERS = [['safe', 'Safe', 2, 0, 2.1], ['med', 'Medium', 2, 0, 4], ['aggr', 'Aggressive', 2, 0, 8]];
+/* nhl v42 (31 December 2026): Medium and Aggressive with no least price, the likeliest parlay of exactly 3 and 4 legs (the sixth field,
+   pick 'likeliest-legs' with its `size`, its least decimal 1); Safe the likeliest paying +110 or more */
+const TIERS = [['safe', 'Safe', 2, 0, 2.1], ['med', 'Medium', 3, 0, 1, 3], ['aggr', 'Aggressive', 4, 0, 1, 4]];
 const TIERS_V30 = [['safe', 'Safe', 2, 0], ['med', 'Medium', 3, 0.25], ['aggr', 'Aggressive', 4, 0.12]];
-const IDS = TIERS.map(t => t[0]), PICK = 'likeliest-any', CHANCES = ['model', 'fair'], CAP = 12, TIE = 1e-9;
+const IDS = TIERS.map(t => t[0]), PICK = 'likeliest-any', PICK_N = 'likeliest-legs', CHANCES = ['model', 'fair'], CAP = 12, TIE = 1e-9;
 /* the rule a level was taken by: its pick, its least decimal and its chance from nhl v31, 'v30' before */
-const ruleKey = t => t.pick ? [t.pick, t.minDec, t.chance].join(' ') : 'v30';
+const ruleKey = t => t.pick ? [t.pick, t.size || t.minDec, t.chance].join(' ') : 'v30';
 /* an entry's rule: 'new' where every level carries a pick, 'v30' where none does, 'mixed' else, null with no level */
 function ruleOfEntry(e) { const ts = IDS.map(id => e.tiers && e.tiers[id]).filter(x => x); if (!ts.length) return null; const n = ts.filter(x => x.pick !== undefined).length; return !n ? 'v30' : n === ts.length ? 'new' : 'mixed'; }
 /* a leg's id: a team bet "gid|side|kind", or (nhl v18) a player's line "gid|p|pid|stat|over0.5" and the anytime goal "gid|p|pid|g|k1" */
@@ -98,7 +100,7 @@ function setOf(w, date) {
     tiers[id] = t ? { legs: t.legs.map(L => Object.assign({ id: L.id, game: L.game, kind: L.kind, side: L.side, line: L.num, price: L.price, other: L.other, p: r4(L.p), fair: L.fair === null ? null : r4(L.fair), edge: L.edge === null ? null : r4(L.edge), thin: !!L.thin, mu: L.mu, start: L.start },
       L.kind === 'prop' ? { pid: String(L.pid), name: L.name, team: L.team, grp: L.grp, stat: L.stat, mk: L.mk, k: L.k } : {})),
       p: r4(t.p), fair: t.fair === null ? null : r4(t.fair), dec: r4(t.dec) } : null;
-    if (t && t.pick) Object.assign(tiers[id], { pick: t.pick, minDec: t.minDec, chance: t.chance });
+    if (t && t.pick) Object.assign(tiers[id], { pick: t.pick, minDec: t.minDec, chance: t.chance }, t.size ? { size: t.size } : {});
     else if (t) tiers[id].likeliest = !!t.likeliest;
   }
   return { games: r.games, tiers };
@@ -199,7 +201,7 @@ function current(ledger, nowMs) {
   return out;
 }
 
-const HOW = 'The record of the suggested parlays (the Suggested Parlays tab\'s Safe, Medium and Aggressive), written by tools/suggest.js in update.js\'s second pass, never by hand: each Eastern day\'s set as the page drew it at the last run before the day\'s first puck drop, locked then, graded on the final scores; src "replay" for the days before the record began, rebuilt by node tools/suggest.js --replay from the state the site published then. tiers: each level the likeliest parlay by the site\'s model of 2 to 12 legs, one leg a game, paying at least its decimal (Safe 2.1, Medium 4, Aggressive 8), every level carrying its rule (pick, minDec, chance); tiersBefore: the rule of the days taken before `changed` (nhl v15 to v30: Safe the likeliest pair, Medium and Aggressive the best return of 3 and 4 legs landing 25% and 12% by the model, else the likeliest of that size), whose levels carry no pick and stand as taken.';
+const HOW = 'The record of the suggested parlays (the Suggested Parlays tab\'s Safe, Medium and Aggressive), written by tools/suggest.js in update.js\'s second pass, never by hand: each Eastern day\'s set as the page drew it at the last run before the day\'s first puck drop, locked then, graded on the final scores; src "replay" for the days before the record began, rebuilt by node tools/suggest.js --replay from the state the site published then. tiers: one leg a game, Safe the likeliest parlay of 2 to 4 legs paying at least decimal 2.1 (+110), Medium and Aggressive the likeliest of exactly 3 and 4 legs whatever they pay (nhl v42), every level carrying its rule (pick, minDec, chance, and size where it has one); tiersBefore: the rule of the days taken before `changed` (nhl v15 to v30: Safe the likeliest pair, Medium and Aggressive the best return of 3 and 4 legs landing 25% and 12% by the model, else the likeliest of that size), whose levels carry no pick and stand as taken.';
 const blank = () => ({ v: 1, how: HOW, tiers: TIERS, days: {} });
 /* the ledger on disk: none yet is a blank one; anything else that is not a v1 ledger stops the run (a blank would erase the record) */
 function readLedger(file) {
@@ -296,7 +298,10 @@ function check(L, prev, state, nowMs) {
       const n = t.legs.length;
       if (t.pick === undefined) { const V = TIERS_V30.find(x => x[0] === id); if (n !== V[2]) { bad.push(`${tag} ${id}: not ${V[2]} legs`); continue; } }
       else {
-        if (t.pick !== PICK) bad.push(`${tag} ${id}: pick ${t.pick}, not ${PICK}`);
+        const wantPick = T[5] ? PICK_N : PICK;
+        if (t.pick !== wantPick) bad.push(`${tag} ${id}: pick ${t.pick}, not ${wantPick}`);
+        if ((T[5] || undefined) !== t.size) bad.push(`${tag} ${id}: its size ${t.size}, not ${T[1]}'s ${T[5]}`);
+        if (T[5] && n !== T[5]) { bad.push(`${tag} ${id}: ${n} legs, not its size ${T[5]}`); continue; }
         if (t.minDec !== T[4]) bad.push(`${tag} ${id}: its least price ${t.minDec}, not ${T[1]}'s ${T[4]}`);
         if (!CHANCES.includes(t.chance)) bad.push(`${tag} ${id}: ranked by ${t.chance}, not ${CHANCES.join(' or ')}`);
         const cap = Math.min(CAP, Array.isArray(e.games) ? e.games.length : 0);

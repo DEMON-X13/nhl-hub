@@ -35,6 +35,11 @@ const FIRST = 2023;                                   // the first season fitted
 const P = { a: 0.12, carry: 0.3 };                    // the moving averages: the newest game's weight, and what a club keeps between seasons
 const FEATS = ['mkl', 'netS', 'netA', 'pdo', 'in7', 'b3in4', 'home3'];
 const LEAGUE = { shots: 30 };
+/* Model X (nhl v43): the owner's stats with no market in them, on the team Elo's own chance: goals saved above expected and save
+   percentage, 5-on-5 goal differential, expected goals for less against, net special teams in expected goals, and the 5-on-5 shot
+   attempts share, each a club's moving average (the same `a` and `carry`) of its MoneyPuck game rows (data/mp.json, tools/mp.js) */
+const MXF = ['eloL', 'x_gsax', 'x_sv', 'x_gd5', 'x_xgd', 'x_stx', 'x_cf'];
+const MXL = { gsax: 0, sv: 0.9, gd5: 0, xgd: 0, stx: 0, cf: 0.5 };
 
 const sig = z => 1 / (1 + Math.exp(-z));
 const logit = p => Math.log(p / (1 - p));
@@ -59,12 +64,13 @@ class Feats {
       for (const t of Object.values(this.T)) {
         for (const [k, m] of [['sf', LEAGUE.shots], ['sa', LEAGUE.shots], ['af', LG.att], ['aa', LG.att], ['sh', LG.sh], ['sv', LG.sv]]) t[k] = m + (t[k] - m) * c;
         t.dates = []; t.road = 0;
+        for (const k in MXL) t.mx[k] = MXL[k] + (t.mx[k] - MXL[k]) * c;
       }
     }
     if (s !== this.season) this.elo.newSeason(s);
     this.season = s;
   }
-  team(id) { return this.T[id] || (this.T[id] = { sf: LEAGUE.shots, sa: LEAGUE.shots, af: LG.att, aa: LG.att, sh: LG.sh, sv: LG.sv, dates: [], road: 0 }); }
+  team(id) { return this.T[id] || (this.T[id] = { sf: LEAGUE.shots, sa: LEAGUE.shots, af: LG.att, aa: LG.att, sh: LG.sh, sv: LG.sv, dates: [], road: 0, mx: Object.assign({}, MXL) }); }
   /* a game's inputs before it is played, on the line given */
   pre(g, line) {
     const pre = this.elo.predict(g), H = this.team(g.home), A = this.team(g.away);
@@ -73,13 +79,21 @@ class Feats {
     const f = { pElo: pre.pHome, mk, mkl: mk === null ? logit(pre.pHome) : logit(mk),
       netS: (H.sf - H.sa) - (A.sf - A.sa), netA: (H.af - H.aa) - (A.af - A.aa), pdo: (H.sh + H.sv) - (A.sh + A.sv),
       in7: inN(H, 7) - inN(A, 7), b3in4: (inN(H, 3) >= 2 ? 1 : 0) - (inN(A, 3) >= 2 ? 1 : 0), home3: H.road >= 3 ? 1 : 0 };
+    f.eloL = logit(pre.pHome);
+    for (const k in MXL) f['x_' + k] = H.mx[k] - A.mx[k];
     return f;
   }
   /* a final: the Elo, the schedule, and from its box score the clubs' averages */
-  play(g, b) {
+  play(g, b, mp) {
     this.elo.play(g);
     const H = this.team(g.home), A = this.team(g.away);
     H.dates.push(g.date); A.dates.push(g.date); H.road = 0; A.road++;
+    /* Model X's averages, from each club's MoneyPuck row of the game (none where MoneyPuck has not got to it: the averages wait) */
+    if (mp) for (const [t, id, opp] of [[H, g.home, g.away], [A, g.away, g.home]]) {
+      const r = mpRow(mp, g.date, id, opp); if (!r) continue;
+      const v = { gsax: r.xgaRaw - r.ga, sv: r.sogA > 5 ? 1 - r.ga / r.sogA : t.mx.sv, gd5: r.gf5 - r.ga5, xgd: r.xgF - r.xgA, stx: r.ppx + r.pkx, cf: r.cf5 === null ? t.mx.cf : r.cf5 };
+      for (const k in MXL) t.mx[k] += this.P.a * (v[k] - t.mx[k]);
+    }
     if (!b) return;
     const sk = t => b.skaters.filter(x => x.team === t);
     const sog = t => sk(t).reduce((s, x) => s + (x.s || 0), 0), bl = t => sk(t).reduce((s, x) => s + (x.bs || 0), 0);
@@ -105,6 +119,19 @@ function readLines(dataDir) {
   for (const r of L.rows) out[r[ix.id]] = { homeML: r[ix.homeML], awayML: r[ix.awayML], total: r[ix.total] };
   return out;
 }
+/* data/mp.json by date and club: a game's row is the club's on its date (a day either side, MoneyPuck's date being the local one)
+   against the same opponent */
+function readMP(dataDir) {
+  const f = path.join(dataDir, 'mp.json'); if (!fs.existsSync(f)) return null;
+  const o = JSON.parse(fs.readFileSync(f, 'utf8')), ix = Object.fromEntries(o.cols.map((c, i) => [c, i])), out = new Map();
+  for (const r of o.rows) { const x = {}; for (const c of o.cols) x[c] = r[ix[c]]; out.set(x.date + '|' + x.team, x); }
+  return out;
+}
+const dayOff = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+function mpRow(mp, date, team, opp) {
+  for (const n of [0, -1, 1]) { const r = mp.get(dayOff(date, n) + '|' + team); if (r && r.opp === opp) return r; }
+  return null;
+}
 /* every final in date order: the finished seasons, then this season's from the games given (each with its frozen line and player view) */
 function finalsOf(dataDir, season, games) {
   const rows = Hist.rows(dataDir).map(r => Object.assign({}, r)), seen = new Set(rows.map(r => String(r.id)));
@@ -115,18 +142,18 @@ function finalsOf(dataDir, season, games) {
   return rows.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0);
 }
 /* the replay: each final's inputs before it (from FIRST - 1 on, where the box scores begin) and the running state after the last */
-function replay(Pa, eloParams, finals, box, lines) {
+function replay(Pa, eloParams, finals, box, lines, mp) {
   const F = new Feats(Pa, eloParams), rows = [];
   for (const g of finals) {
     F.newSeason(g.season);
     if (g.season >= FIRST - 1) rows.push(Object.assign(F.pre(g, lines[g.id] || g.line || null), { id: g.id, season: g.season, type: g.type, win: g.hs > g.as ? 1 : 0 }));
-    F.play(g, box[g.id]);
+    F.play(g, box[g.id], mp);
   }
   return { F, rows };
 }
 
 /* ---------- the model on a row of inputs ---------- */
-const xP = (X, f) => sig(X.w[0] + FEATS.reduce((s, k, i) => s + X.w[i + 1] * f[k], 0));
+const xP = (X, f) => sig(X.w[0] + (X.feats || FEATS).reduce((s, k, i) => s + X.w[i + 1] * f[k], 0));
 
 /* ---------- fitting: the logistic regression by Newton's method, every weight to six places ---------- */
 function solve(M) {
@@ -138,8 +165,8 @@ function solve(M) {
   }
   return M.map((r, i) => r[k] / r[i]);
 }
-function fitX(rows) {
-  const X = rows.map(f => [1].concat(FEATS.map(k => f[k]))), y = rows.map(f => f.win), k = X[0].length;
+function fitX(rows, feats) {
+  const X = rows.map(f => [1].concat((feats || FEATS).map(k => f[k]))), y = rows.map(f => f.win), k = X[0].length;
   let w = new Array(k).fill(0);
   for (let it = 0; it < 30; it++) {
     const M = Array.from({ length: k }, () => new Array(k + 1).fill(0));
@@ -163,34 +190,38 @@ function fit() {
   const finals = finalsOf(DATA, S && S.season, S && S.games);
   const done = [...new Set(Hist.rows(DATA).map(r => r.season))].sort((a, b) => a - b), LAST = done[done.length - 1];
   const WALK = done.filter(s => s > FIRST);
-  const { rows } = replay(P, model.params, finals, readBox(DATA), readLines(DATA));
+  const { rows } = replay(P, model.params, finals, readBox(DATA), readLines(DATA), readMP(DATA));
   const lined = rows.filter(f => f.mk !== null);
   log(`${finals.length} finals; fitted on ${FIRST}-${LAST} (${lined.filter(f => f.season >= FIRST && f.season <= LAST).length} with a line), walked forward on ${WALK.join(', ')}`);
   /* walk-forward: each season by weights fitted on the seasons before it, against the market's own chance and the team Elo */
   const walk = {};
   for (const s of WALK) {
     const X = fitX(lined.filter(f => f.season >= FIRST && f.season < s)), te = rows.filter(f => f.season === s), wm = te.filter(f => f.mk !== null);
-    walk[s] = { x: score(te.map(f => xP(X, f)), te.map(f => f.win)), market: score(wm.map(f => f.mk), wm.map(f => f.win)), teamElo: score(te.map(f => f.pElo), te.map(f => f.win)) };
-    log(`walk-forward ${s}: the model ${walk[s].x.logloss}, the market ${walk[s].market.logloss}, team Elo ${walk[s].teamElo.logloss}`);
+    const MX = Object.assign({ feats: MXF }, fitX(rows.filter(f => f.season >= FIRST && f.season < s), MXF));
+    walk[s] = { x: score(te.map(f => xP(X, f)), te.map(f => f.win)), mx: score(te.map(f => xP(MX, f)), te.map(f => f.win)), market: score(wm.map(f => f.mk), wm.map(f => f.win)), teamElo: score(te.map(f => f.pElo), te.map(f => f.win)) };
+    log(`walk-forward ${s}: the model ${walk[s].x.logloss}, Model X ${walk[s].mx.logloss}, the market ${walk[s].market.logloss}, team Elo ${walk[s].teamElo.logloss}`);
   }
   const x = Object.assign({ P, feats: FEATS }, fitX(lined.filter(f => f.season >= FIRST && f.season <= LAST)));
   const v = sha({ x });
+  const mx = Object.assign({ P, feats: MXF }, fitX(rows.filter(f => f.season >= FIRST && f.season <= LAST), MXF)), vx = sha({ mx });
   const now = rows.filter(f => f.season > LAST), nm = now.filter(f => f.mk !== null);
-  const season = now.length ? { season: now[0].season, through: S && S.published, x: score(now.map(f => xP(x, f)), now.map(f => f.win)), market: nm.length ? score(nm.map(f => f.mk), nm.map(f => f.win)) : null, teamElo: score(now.map(f => f.pElo), now.map(f => f.win)) } : null;
-  const out = { v, fitted: { on: new Date().toISOString().slice(0, 10), seasons: [FIRST, LAST], walk: WALK, games: lined.filter(f => f.season >= FIRST && f.season <= LAST).length }, x, report: { walk, season } };
+  const season = now.length ? { season: now[0].season, through: S && S.published, x: score(now.map(f => xP(x, f)), now.map(f => f.win)), mx: score(now.map(f => xP(mx, f)), now.map(f => f.win)), market: nm.length ? score(nm.map(f => f.mk), nm.map(f => f.win)) : null, teamElo: score(now.map(f => f.pElo), now.map(f => f.win)) } : null;
+  const out = { v, vx, fitted: { on: new Date().toISOString().slice(0, 10), seasons: [FIRST, LAST], walk: WALK, games: lined.filter(f => f.season >= FIRST && f.season <= LAST).length }, x, mx, report: { walk, season } };
   fs.writeFileSync(OUTF, JSON.stringify(out));
-  log(`wrote data/models.json (${v}): ${JSON.stringify(x.w)}`);
+  log(`wrote data/models.json (${v}): ${JSON.stringify(x.w)}; Model X (${vx}): ${JSON.stringify(mx.w)}`);
 }
 
 /* ---------- the job: the model's chance on a game ---------- */
-const callOf = (M, f) => ({ v: M.v, x: { pHome: r4(xP(M.x, f)) } });
+/* the call's `models`: the game model's chance, and Model X's beside it where data/models.json has it (compared on the Pick'em
+   Record only: it makes no pick, edge or side of the site's) */
+const callOf = (M, f) => M.mx ? { v: M.v, x: { pHome: r4(xP(M.x, f)) }, mx: { v: M.vx, pHome: r4(xP(M.mx, f)) } } : { v: M.v, x: { pHome: r4(xP(M.x, f)) } };
 /* the running state after every final (this season's from `games`), for update.js: call(g, line) gives a game to come its chance,
    and past(id) a final's, on what was known before its puck drop and the line frozen with its call; null where data/models.json is
    not there */
 function prepare(dataDir, season, games, eloParams) {
   const f = path.join(dataDir, 'models.json'); if (!fs.existsSync(f)) return null;
   const M = JSON.parse(fs.readFileSync(f, 'utf8'));
-  const { F, rows } = replay(M.x.P, eloParams, finalsOf(dataDir, season, games), readBox(dataDir), {});
+  const { F, rows } = replay(M.x.P, eloParams, finalsOf(dataDir, season, games), readBox(dataDir), {}, readMP(dataDir));
   F.newSeason(season);
   const byId = new Map(rows.filter(r => r.season === season).map(r => [String(r.id), r]));
   return {
@@ -200,7 +231,7 @@ function prepare(dataDir, season, games, eloParams) {
   };
 }
 
-module.exports = { prepare, callOf, marketOf, xP, fitX, Feats, replay, finalsOf, readBox, readLines, FEATS, FIRST, sha };
+module.exports = { prepare, callOf, marketOf, xP, fitX, Feats, replay, finalsOf, readBox, readLines, readMP, FEATS, MXF, FIRST, sha };
 if (require.main === module) {
   if (process.argv[2] === 'fit') fit();
   else { console.log('node tools/models.js fit'); process.exit(2); }

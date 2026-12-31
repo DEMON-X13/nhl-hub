@@ -491,7 +491,7 @@ async function main() {
      the pick and the moneyline's edge and side are its, the rest of the call as it was, and from then on it is frozen like any call */
   /* each final on the line frozen with its call (the last state's), as the state the smoke reads it from carries it */
   const MD = SCORES ? null : Models.prepare(DATA, SEASON, games.map(g => Object.assign({}, g, { line: (prevGames.get(g.id) || {}).line || null })), model.params);
-  let modelCalls = 0, recalled = 0;
+  let modelCalls = 0, recalled = 0, mxAdded = 0;
   const xCall = (c, x) => {
     c.pHome = x.x.pHome; c.pick = x.x.pHome >= 0.5 ? 'home' : 'away'; c.models = x; c.xv = 1;
     delete c.mlEdge; delete c.mlPick;
@@ -524,6 +524,9 @@ async function main() {
     else if (replayed[g.id]) { const v = replayed[g.id]; call = callOf({ pHome: v.pHome, diff: v.diff, rh: v.rh, ra: v.ra, xt: v.xt, frozen: null }, null); }
     else { const v = m.predict(g); call = callOf({ pHome: v.pHome, diff: v.diff, rh: v.rh, ra: v.ra, xt: rates.total(g.home, g.away), frozen: null }, null); }
     if (MD && !call.xv && g.state === 'final' && g.hs !== null) { const x = MD.past(g.id); if (x) { call = xCall(call, x); recalled++; } }
+    /* Model X (nhl v43), compared on the Pick'em Record only: a final called before it existed gains its chance once, from the
+       model's own replay (what was known before the puck drop), and nothing else of the call moves */
+    else if (MD && MD.M.mx && call.xv && call.models && !call.models.mx && g.state === 'final' && g.hs !== null) { const x = MD.past(g.id); if (x && x.mx) { call.models = Object.assign({}, call.models, { mx: x.mx }); mxAdded++; } }
     Object.assign(row, call);
     const line = row.line;
     if (g.state === 'final' && g.hs !== null) {
@@ -544,7 +547,7 @@ async function main() {
     out.push(row);
   }
   if (rebuilt) log(`${rebuilt} calls an older job recomputed after puck drop put back to the call shown before it`);
-  if (!SCORES) log(MD ? `the game model (${MD.M.v}): ${modelCalls} games to come called, ${recalled} finals from before it called by it once` : 'the game model: no data/models.json, the call the ratings\' alone');
+  if (!SCORES) log(MD ? `the game model (${MD.M.v}): ${modelCalls} games to come called, ${recalled} finals from before it called by it once${MD.M.mx ? `, Model X (${MD.M.vx}) given to ${mxAdded} finals from before it` : ''}` : 'the game model: no data/models.json, the call the ratings\' alone');
   if (!SCORES) log(`lines: ${lineCount.games} game${lineCount.games === 1 ? '' : 's'} to come priced this run (${Object.entries(lineCount.books).map(([b, n]) => `"${b}" ${n}`).join(', ') || 'no book'}); DraftKings ids on ${lineCount.read + lineCount.carried} of them (${lineCount.read} read, ${lineCount.carried} carried from the last state; ${lineCount.full} with an id for every price${lineCount.event ? `; ${lineCount.event} more with DraftKings' event and no outcome id` : ''})`);
 
   /* the record: straight up on every game, and on the moneyline, the puck line and the total where a side was taken */

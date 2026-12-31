@@ -34,6 +34,7 @@ const M = JSON.parse(fs.readFileSync(path.join(DATA, 'models.json'), 'utf8'));
   const strip = o => { const c = JSON.parse(JSON.stringify(o)); delete c.fitted.on; delete c.report.season; return c; };
   chk(JSON.stringify(strip(N)) === JSON.stringify(strip(M)), `the fit made again is data/models.json, its weights and walk-forward table (${N.v} against ${M.v})`);
   chk(M.v === Mo.sha({ x: M.x }), `its sha is its constants' (${M.v})`);
+  if (M.mx) chk(M.vx === Mo.sha({ mx: M.mx }) && JSON.stringify(M.mx.feats) === JSON.stringify(Mo.MXF), `Model X's sha is its constants' (${M.vx}), on its own inputs`);
   for (const [s, w] of Object.entries(M.report.walk)) console.log(`    ${s - 1}-${String(s).slice(2)}: the model ${w.x.logloss}, the market ${w.market.logloss}, team Elo ${w.teamElo.logloss}`);
   fs.rmSync(tmp, { recursive: true, force: true });
 }
@@ -45,7 +46,7 @@ console.log("THE JOB'S CALL");
   const g = S.games.find(x => x.state === 'pre' && x.line);
   if (g) {
     const c = MD.call(g, g.line);
-    chk(c.v === M.v && c.x.pHome > 0 && c.x.pHome < 1 && JSON.stringify(Object.keys(c)) === '["v","x"]', `${g.away}@${g.home}: the model ${c.x.pHome}`);
+    chk(c.v === M.v && c.x.pHome > 0 && c.x.pHome < 1 && JSON.stringify(Object.keys(c)) === (M.mx ? '["v","x","mx"]' : '["v","x"]') && (!M.mx || (c.mx.v === M.vx && c.mx.pHome > 0 && c.mx.pHome < 1)), `${g.away}@${g.home}: the model ${c.x.pHome}${c.mx ? `, Model X ${c.mx.pHome}` : ''}`);
     const noLine = MD.call(g, null);
     chk(noLine.x.pHome > 0 && noLine.x.pHome < 1, 'no line: the model stands on the team Elo\'s chance');
   } else console.log('  no game to come with a line: the call checks skipped');

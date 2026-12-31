@@ -51,6 +51,7 @@ These are rebuilt from source on every scheduled run, so an edit to one is lost 
 - `data/suggest_ledger.json` (by `tools/suggest.js` in `update.js`'s second pass: the record of the suggested parlays, each
   day's levels locked at its first puck drop and graded; a record, so a hand edit rewrites history, and the smoke fails a
   ledger whose locked days or settled grades moved; `--replay`, by hand, added the days before it began)
+- `data/mp.json` (by `tools/mp.js`: MoneyPuck's team game stats for Model X, append-only, so a game stored is never rewritten)
 - `tools/out/` (gitignored: the scoreboard answers a run saved, which `update.js --offline` reads)
 
 `data/history.json` (pulled once by `tools/history.js`), `data/model.json` (written by
@@ -1325,6 +1326,32 @@ line on those, so they were left as they were.
   the owner's call of 31 December 2026 ("Seamless, no mark"), after being told the picks before it were made after the fact.
 - **The call** carries `models: { v, x: { pHome } }` and `xv: 1`; `state.models` is `{ v, fitted, report }`. The smoke's THE GAME
   MODEL holds both, every game called this run made again by tools/models.js, and every final on the model's chance.
+
+### Model X (compared only)
+
+The owner's ask of 31 December 2026 ("set up a new model named Model X, that takes into account Goaltending Impact (Save % & Goals
+Saved Above Expected), Goal Differential (Especially Even-Strength), Expected Goals Share ... Net Special Teams ... Shot-Attempt /
+Possession Share"), and "lets just see how it does when comparing it in the pickem record section": nhl v43. **It makes no pick, edge
+or side of the site's**; its only place is the Pick'em Record, a line of its own (`PK_MODELS` `mx`, `--m-mx` orange) beside the call
+and DraftKings.
+
+- **The data.** ESPN's box scores have no shot locations, so `tools/mp.js` (a job step before update.js's second pass) reads
+  MoneyPuck's game-by-game team file (moneypuck.com, free, one gzipped CSV of every club's every game by situation, about 32 MB) and
+  appends each new club-game to `data/mp.json` (never rewriting one stored, so a change to MoneyPuck's xG model never moves the
+  history). A failed read keeps the file and exits 0. MoneyPuck updates once a day, so a final can wait a run for its row; the
+  averages simply wait.
+- **The model** (`tools/models.js`, `MXF`, fitted by `node tools/models.js fit` with the game model into `data/models.json`'s `mx`,
+  sha `vx`; the game model's own sha `v` and weights unmoved): logit P(home) on the team Elo's log-odds and, each club's moving average
+  (the game model's 0.12 and carry 0.3) home less away: goals saved above expected (MoneyPuck's xG against less goals against, the
+  whole club's goaltending, not the night's starter), save percentage, 5-on-5 goal differential, expected goals for less against
+  (score-, venue- and flurry-adjusted), net special teams in expected goals (5 on 4 and 4 on 5), the 5-on-5 shot attempts share. **No
+  market in it**: with DraftKings' line among its inputs it was the line again (walk-forward 0.6642, the market's own 0.6642).
+- **How it did before it shipped** (walk-forward, log loss and straight up): 2023-24 0.6552 (61.0%), 2024-25 0.6628 (58.8%), 2025-26
+  0.6849 (55.5%); this season to 30 December, out of sample, 0.6602 and 58.1% where the call was 0.6549 and 61.1% and DraftKings 61.5%.
+  None of its stats added to the call's model over the line (tested on the same seasons: research/model-x in the project's files).
+- **The call** carries it as `models.mx = { v, pHome }`, frozen with the rest; a final from before it gained its chance once from the
+  model's replay (what was known before its puck drop), the smoke's frozen-call check letting only that through. THE GAME MODEL holds
+  every final carrying it under its sha.
 
 ### X Parlays and the X Bet Log (the owner's)
 

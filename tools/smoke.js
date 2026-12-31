@@ -896,7 +896,7 @@ function holdPanel(w, ms, tag, sorts = {}) {
       const words = { rank: '#', price: 'Price', proj: 'Projected', fair: 'Fair', model: 'Model', wins: 'Wins' };
       const okB = eqA(btns.map(b => b.dataset.sort), want) && btns.every(b => { const on = b.dataset.sort === s.k, arr = txt(b.querySelector('.pb-tharr')); return b.dataset.sec === sec && b.getAttribute('aria-pressed') === String(on) && b.classList.contains('on') === on && txt(b).replace(/[▼▲⇅]/g, '').trim() === words[b.dataset.sort] && (b.dataset.sort === 'rank' ? !arr : arr === (on ? (s.dir > 0 ? '▼' : '▲') : '⇅')); });
       const nm = txt(head && head.querySelector('.pb-thnm')), mt = (btns.find(b => b.dataset.sort === 'model') || { title: '' }).title;
-      if (!okB || nm !== (sec === 'player' ? 'Player' : 'Bet') || (sec === 'player') !== /props model, on trial/.test(mt) || (sec === 'game') !== !!head.querySelector('.pb-thx')) heads.push(`${sec}: head ${btns.map(b => `${b.dataset.sort}:${b.getAttribute('aria-pressed')}:${txt(b)}`).join(' ')} / ${nm}`);
+      if (!okB || nm !== (sec === 'player' ? 'Player' : 'Bet') || (sec === 'player') !== mt.startsWith('props model. ') || (sec === 'game') !== !!head.querySelector('.pb-thx')) heads.push(`${sec}: head ${btns.map(b => `${b.dataset.sort}:${b.getAttribute('aria-pressed')}:${txt(b)}`).join(' ')} / ${nm}`);
     } else if (head) heads.push(`${sec}: a head on a part of one line`);
     /* the rows in the order the sort leaves them, each keeping its rank */
     const order = sSorted(legs.map((L, i) => ({ L, r: start + i })), s), got = [...part.querySelectorAll('.pb-trow')];
@@ -918,7 +918,7 @@ function holdPanel(w, ms, tag, sorts = {}) {
       if (why.length) bad.push(`${L.id}: ${why.join(', ')}`);
     });
   }
-  chk(!heads.length, `${tag}: each part is its h3 with its count and, with two lines or more, a head of buttons: #, Price, Projected (player lines), Fair, Model (titled the props model, on trial), Wins, aria-pressed on the column it is sorted by (${heads.slice(0, 3).join(' | ')})`);
+  chk(!heads.length, `${tag}: each part is its h3 with its count and, with two lines or more, a head of buttons: #, Price, Projected (player lines), Fair, Model (titled props model), Wins, aria-pressed on the column it is sorted by (${heads.slice(0, 3).join(' | ')})`);
   chk(!bad.length, `${tag}: the Top 50 is every qualifying line on the picks by this smoke's own rounds, player lines then game bets, each row its rank (kept when sorted), its tag and name, the bet and the game and its puck drop, its price, projection (the state's mean in hockey's units, – on a game bet), fair chance (est. on a Yes price), model (props model on a player's line), what $1 wins, and Add (Added in the parlay), no Value tag (${top.player.length + top.game.length} rows of ${pool.legs.length}; ${bad.length} wrong: ${bad.slice(0, 3).join(' | ')})`);
   return { sl, pool, top, stake, kinds, off };
 }
@@ -981,7 +981,7 @@ function sSpResult(t, legs) {
 }
 /* a level's rule line and its title by the rule it carries (nhl v31), or the v30 rule's words for a level locked before it (no pick) */
 function sRuleWords(id, t) {
-  if (t.pick) return [`likeliest · ${PBS.toAm(t.minDec)}+`, `The likeliest parlay by ${t.chance === 'fair' ? "DraftKings' fair chance" : "the site's model (the props model, on trial, on player lines)"} paying at least ${PBS.toAm(t.minDec)}: $1 returns ${PBS.short(t.minDec)} or more`];
+  if (t.pick) return [`likeliest · ${PBS.toAm(t.minDec)}+`, `The likeliest parlay by ${t.chance === 'fair' ? "DraftKings' fair chance" : "the site's model (the props model on player lines)"} paying at least ${PBS.toAm(t.minDec)}: $1 returns ${PBS.short(t.minDec)} or more`];
   const [, , n, floor] = TIERS_V30.find(x => x[0] === id), pct = Math.round(floor * 100);
   return !floor ? ['likeliest pair', 'The likeliest 2-leg parlay by the model'] : t.likeliest ? [`likeliest ${n} legs`, `No ${n}-leg parlay lands ${pct}% of the time by the model: the likeliest ${n} legs`]
     : [`best return · model ${pct}%+`, `The ${n}-leg parlay with the best return (the model's chance times the payout) that lands at least ${pct}% of the time by the model`];
@@ -999,7 +999,7 @@ function sLevelWrongs(el, id, label, t, hasProp, est) {
   if (t.fair === null) { if (!box || txt(box.querySelector('.v')) !== PBS.pctW(t.p) || txt(box.querySelector('.k')) !== "model's chance" || ev) bad.push(`chance box "${txt(box)}" with no fair chance`); }
   else {
     const e = t.fair * t.d - 1, rr = Math.round(e * 100), evW = `expected ${rr < 0 ? '−' : rr > 0 ? '+' : ''}${Math.abs(rr)}%`, evT = `At DraftKings' fair chance: $1 returns $${(1 + e).toFixed(2)} on average`;
-    const mW = t.chance === 'fair' ? null : hasProp ? `model ${PBS.pctW(t.p)}, props on trial` : `model says ${PBS.pctW(t.p)}`;
+    const mW = t.chance === 'fair' ? null : hasProp ? `model ${PBS.pctW(t.p)}` : `model says ${PBS.pctW(t.p)}`;
     if (!box || txt(box.querySelector('.v')) !== PBS.pctW(t.fair) || txt(box.querySelector('.k')) !== `fair chance${est ? ', est.' : ''}`) bad.push(`chance "${txt(box)}" not ${PBS.pctW(t.fair)} fair chance${est ? ', est.' : ''}`);
     if (!ev || txt(ev) !== evW || ev.getAttribute('title') !== evT || ev.classList.contains('neg') !== (rr < 0)) bad.push(`expected "${txt(ev)}" [${ev && ev.getAttribute('title')}${ev && ev.classList.contains('neg') ? ', rose' : ''}] not "${evW}" [${evT}${rr < 0 ? ', rose' : ''}]`);
     if (!mline || mline.length !== (mW ? 1 : 0) || (mW && txt(mline[0]) !== mW)) bad.push(`model line "${mline ? mline.map(txt).join(' / ') : ''}" not "${mW || 'none'}"`);
@@ -1098,7 +1098,7 @@ function holdSuggest(w, ms, tag) {
           const row = el.querySelector(`.pb-tl[data-id="${L.id}"]`), rt = txt(row), ab = row && row.querySelector('button.sp-add'), on = inB.has(L.id);
           const ttl = row ? row.getAttribute('title') || '' : '', pr = row && row.querySelector('.pr'), em = pr && pr.querySelector('em'), mdl = `${L.prop ? 'props model' : 'model'} ${PBS.pctW(L.p)}`;
           const ch = `${PBS.pctW(L.fair)}${L.fairEst ? ' est.' : ''}`, bold = L.kind === 'ou' && !L.prop ? L.bet : L.who, under = L.kind === 'ou' && !L.prop ? '' : `${L.bet} · `;
-          if (!(pr && txt(pr) === `${PBS.odds(L.price)}${ch}` && txt(em) === ch && ttl.includes(`fair ${PBS.pctW(L.fair)}`) && ttl.includes(mdl) && (!L.prop || /on trial/.test(ttl))
+          if (!(pr && txt(pr) === `${PBS.odds(L.price)}${ch}` && txt(em) === ch && ttl.includes(`fair ${PBS.pctW(L.fair)}`) && ttl.includes(mdl) && (!L.prop || /props model/.test(ttl))
             && txt(row.querySelector('.nm .m')) === `${L.mu} · ${sClock(Date.parse(L.start))}` && txt(row.querySelector('.nm b')) === bold && txt(row.querySelector('.nm small')) === `${under}${L.mu} · ${sClock(Date.parse(L.start))}`
             && ab && ab.getAttribute('aria-label').includes(mdl) && !/ · /.test(ab.getAttribute('aria-label')))) lb.push(`${L.id}: ${rt} [${ttl}]`);
           if (!ab || ab.dataset.leg !== L.id || ab.getAttribute('aria-pressed') !== String(on) || txt(ab) !== (on ? 'Added' : 'Add') || !ab.getAttribute('aria-label').includes(`${S.teams[L.g.away].short} @ ${S.teams[L.g.home].short}`)) lb.push(`${L.id}: its Add (${ab ? txt(ab) + ' ' + ab.getAttribute('aria-pressed') : 'none'})`);
@@ -3860,7 +3860,7 @@ async function builderPlayerLegs(M, G, H, AT) {
   console.log(`  priced ${PBS.toAm(q.dec)} est. (the legs multiplied ${PBS.toAm(q.product)}), fair chance ${PBS.pct1(q.fair)}, the model's ${q.p === null ? 'none' : PBS.pct1(q.p)}; ${G.id}'s ${lsG.length} legs joined ${pgG.fair.toFixed(4)} fair, ${pgG.implied.toFixed(4)} implied (two million draws here: ${jF.p.toFixed(4)}, ${jI.p.toFixed(4)})`);
   const bt = [...d.querySelectorAll('#parlayTotals .box')].map(txt), notes = txt($('bNotes'));
   const why = "DraftKings prices same-game parlays its own way: this is an estimate from the legs' prices and how they move together";
-  chk(bt[0].startsWith(PBS.pct1(q.fair)) && bt[0].includes(`fair chance all ${n} land, est.`) && (q.p === null ? bt[0].includes('no model chance on every leg') : bt[0].includes(`model ${PBS.pct1(q.p)}, props model on trial`)), `the summary leads with DraftKings' fair chance of the parlay, est., the props model's beside it, on trial (${bt[0]})`);
+  chk(bt[0].startsWith(PBS.pct1(q.fair)) && bt[0].includes(`fair chance all ${n} land, est.`) && (q.p === null ? bt[0].includes('no model chance on every leg') : bt[0].includes(`model ${PBS.pct1(q.p)}`) && !/trial/.test(bt[0])), `the summary leads with DraftKings' fair chance of the parlay, est., the props model's beside it, on trial (${bt[0]})`);
   chk(bt[1].startsWith(`${PBS.toAm(q.dec)} est.`) && bt[1].includes("DraftKings' price, est.") && bt[1].includes(`the legs multiplied ${PBS.toAm(q.product)}`), `the price box says est., and the plain product under it (${bt[1]})`);
   chk(bt.length === 3 && bt[2].startsWith(PBS.money(PBS.cents(20 * q.dec))) && /profit, est\./.test(bt[2]), `what it pays, est. (${bt[2]})`);
   /* under the table: the read line (the oldest read, the visitor's clock and zone) and, a same-game group beside another game's leg, that
@@ -4674,7 +4674,7 @@ function gpBetsS(g, sc, locked, inB) {
 }
 /* a player's open body: a block a stat, its heading's parts and its rows */
 function gpBodyS(x, g, inB, canAdd) {
-  const out = [], addOk = canAdd && [g.home, g.away].includes(x.team) && !!x.grp, nm = x.name || `ESPN athlete ${x.id}`, modelT = "the props model's chance (on trial)";
+  const out = [], addOk = canAdd && [g.home, g.away].includes(x.team) && !!x.grp, nm = x.name || `ESPN athlete ${x.id}`, modelT = "the props model's chance";
   for (const st of GP_STATS_S[x.grp] || PP_STATS_S_ORDER) {
     const D = x.proj[st], M = x.main[st], Y = (x.yes[st] || []).filter(y => !M || y.k !== Math.floor(M.L) + 1).sort((a, b) => a.k - b.k);
     if (!D && !M && !Y.length) continue;
@@ -7896,6 +7896,11 @@ async function lightDarkChecks() {
   const inDom = GONE.filter(c => dP.querySelector('.' + c));
   chk(!inCss.length && !inDom.length && !dP.querySelector('main details:not(.pb-games)') && !dP.querySelector('#gameModal details, #gsModal details') && !dP.querySelector('#spRules, #pbRules, #ppHow, #fitNote, #pkNote, #bHint, #pcOwn, #pbStakeH'),
     `the classes and folds the cut descriptions wore are gone from the page and its stylesheet (in the CSS: ${inCss.join(', ') || 'none'}; in the page: ${inDom.join(', ') || 'none'})`);
+  /* nhl v40, the owner's "anything that has to do with trial" (31 December 2026): no word of a trial anywhere on the page, its text
+     or its titles, on any tab */
+  { const bodyC = dP.body.cloneNode(true); bodyC.querySelectorAll('script, style').forEach(e => e.remove());
+    const said = [bodyC.textContent, ...[...dP.querySelectorAll('[title],[aria-label]')].map(e => (e.getAttribute('title') || '') + ' ' + (e.getAttribute('aria-label') || ''))].join(' ');
+    chk(!/trial/i.test(said), `no word of a trial on the page (${(said.match(/.{0,40}trial.{0,20}/i) || ['none'])[0]})`); }
   /* kept: the source warnings, the builder's and the panel's money warnings and notices, another book's prices, an error line, the
      change of the levels' rule for its seven days (a model change, the one thing worth a banner); and one that is not a description: a
      level with no parlay says why (.pb-tier.none). A game's page and its windows are outside main: THE

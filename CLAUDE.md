@@ -1810,6 +1810,10 @@ worse probability on log loss and Brier; its Unders at 5 points or more above th
 - **The levels** still take one leg a game, chosen on every qualifying leg of the game, team bet or player line, by the same
   exact search; their price is the legs' prices multiplied. The record takes them as the tab draws them and grades a player
   leg on the box score the state carries (under The suggested parlays' record).
+- **No word of a trial on the page since nhl v40** (the owner's "anything that has to do with trial. i want to move forward with the
+  new stuff only", 31 December 2026): the pill went in v39, and every "on trial" on the Top 50, the levels, the builder, the card,
+  its Share text and a player's rows went in v40 (a player's chance is "model NN%", its title "the props model's chance"); the
+  smoke fails any "trial" in the page's text or titles. The words below that say "on trial" on the page describe it before v40.
 - **What stays**: the numbers beside each DraftKings line and the ledger's bar are as they were; nothing says "edge" on a prop, and
   a game's page says the model is on trial in one pill, on whose title it has not been shown to beat DraftKings (the sentence that
   said the Top 30 (now the Top 50) and the suggested parlays rank player lines on it went with the note in nhl v25: no descriptions; those tabs

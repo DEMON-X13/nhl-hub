@@ -81,7 +81,7 @@ const EDGE = 0.05;                                  // the model's chance must b
 const SIMS = 2000;
 const SHRINK = 20;                                  // games before a club's own scoring rate outweighs the league's
 /* the parts of a row that are the call: made before puck drop, copied unchanged after it */
-const CALL = ['pHome', 'rh', 'ra', 'diff', 'mu', 'xt', 'tie', 'frozen', 'before', 'pm', 'elo', 'by', 'models', 'line', 'pick', 'mlEdge', 'mlPick', 'cover', 'plEdge', 'plPick', 'ou', 'ouEdge', 'ouPick'];
+const CALL = ['pHome', 'rh', 'ra', 'diff', 'mu', 'xt', 'tie', 'frozen', 'before', 'pm', 'elo', 'by', 'models', 'line', 'xv', 'pick', 'mlEdge', 'mlPick', 'cover', 'plEdge', 'plPick', 'ou', 'ouEdge', 'ouPick'];
 const CALL_V = 2;                                   // a row whose call this job made or kept whole
 
 const log = m => console.log(new Date().toISOString().slice(11, 19), m);
@@ -416,8 +416,8 @@ async function main() {
     if (view.pm) c.pm = view.pm;
     if (view.elo && view.pmMu !== undefined && view.pmMu !== null) c.elo = { pHome: +view.elo.pHome.toFixed(4), xt: +view.elo.xt.toFixed(2) };
     if (view.pmMu !== undefined && view.pmMu !== null) c.by = 'players';
-    /* the NFL hub's three pick'em models (tools/models.js), called on the same line and frozen with the rest */
-    if (view.models) c.models = view.models;
+    /* the site's game model (tools/models.js, nhl v38), called on the same line and frozen with the rest: its chance is the call's */
+    if (view.models) { c.models = view.models; c.xv = 1; }
     c.line = line;
     c.pick = view.pHome >= 0.5 ? 'home' : 'away';
     if (line) {
@@ -450,8 +450,10 @@ async function main() {
     if (shown(p)) return verbatim(p);
     /* the team Elo's view beside the player model's, as the row had it before puck drop: the replay's
        pre-game view for a final, the ratings as they stand (the game not yet rated) while it is live */
-    const byPlayers = !!(p.pm && p.pm.pHome === p.pHome && p.pm.xt === p.xt);
+    /* a call on the game model's chance (nhl v38, `xv`) is the player model's whenever its total is: the chance is the model's own */
+    const byPlayers = !!(p.pm && (p.xv ? p.pm.xt === p.xt : p.pm.pHome === p.pHome && p.pm.xt === p.xt));
     const view = { pHome: p.pHome, diff: p.diff, rh: p.rh, ra: p.ra, xt: p.xt, frozen: p.frozen, pm: p.pm };
+    if (p.models) view.models = p.models;
     if (byPlayers) { view.pmMu = p.pm.mu; view.elo = rp ? { pHome: rp.pHome, xt: rp.xt } : { pHome: m.predict(p).pHome, xt: rates.total(p.home, p.away) }; }
     rebuilt++;
     return callOf(view, p.line || null);
@@ -483,10 +485,21 @@ async function main() {
      up on that state, and the second pass makes the calls, so a game whose puck drop falls between the
      two passes is graded on the call the page showed, never on one the first pass made and nobody saw */
   const SCORES = ARGS.has('--scores');
-  /* the pick'em models (tools/models.js: Alpha, the Joker, the ELO Model): every final replayed for their inputs, and each game
-     to come called on its goalies (the player model's) and the line it is called on; none where data/models.json is not there */
-  const MD = SCORES ? null : Models.prepare(DATA, SEASON, games, model.params, PM);
-  let modelCalls = 0;
+  /* the site's game model (tools/models.js, nhl v38): every final replayed for its inputs, each game to come called on the line it
+     is called on, its chance the call's; none where data/models.json is not there. A final of this season called before the model
+     existed (no `xv`) is called by it once, on what was known before its puck drop and the line frozen with its call: the chance,
+     the pick and the moneyline's edge and side are its, the rest of the call as it was, and from then on it is frozen like any call */
+  /* each final on the line frozen with its call (the last state's), as the state the smoke reads it from carries it */
+  const MD = SCORES ? null : Models.prepare(DATA, SEASON, games.map(g => Object.assign({}, g, { line: (prevGames.get(g.id) || {}).line || null })), model.params);
+  let modelCalls = 0, recalled = 0;
+  const xCall = (c, x) => {
+    c.pHome = x.x.pHome; c.pick = x.x.pHome >= 0.5 ? 'home' : 'away'; c.models = x; c.xv = 1;
+    delete c.mlEdge; delete c.mlPick;
+    const L = c.line, ih = L ? implied(L.homeML) : null, ia = L ? implied(L.awayML) : null;
+    if (ih !== null && ia !== null) { c.mlEdge = { home: r3(c.pHome - ih), away: r3(1 - c.pHome - ia) }; c.mlPick = c.mlEdge.home >= EDGE ? 'home' : c.mlEdge.away >= EDGE ? 'away' : null; }
+    const o = {}; for (const k of CALL) if (c[k] !== undefined) o[k] = c[k]; for (const k of Object.keys(c)) if (!(k in o)) o[k] = c[k];
+    return o;
+  };
   for (const g of games) {
     const p = prevGames.get(g.id);
     const row = { id: g.id, type: g.type, date: g.date, start: g.start, state: g.state, detail: g.detail, home: g.home, away: g.away, hs: g.hs, as: g.as, periods: g.periods,
@@ -504,12 +517,13 @@ async function main() {
       /* the lines: taken while the game is still to come */
       view.before = g.start;
       const line = g.odds ? freshLine(g.odds, p) : (p && p.line) || null;
-      if (MD) { view.models = MD.call(g, line, u); modelCalls++; }
+      if (MD) { view.models = MD.call(g, line); view.pHome = view.models.x.pHome; modelCalls++; }
       call = callOf(view, line);
     }
     /* started with no call made before it: the replay's view for a final, the current one while live; no line, no side */
     else if (replayed[g.id]) { const v = replayed[g.id]; call = callOf({ pHome: v.pHome, diff: v.diff, rh: v.rh, ra: v.ra, xt: v.xt, frozen: null }, null); }
     else { const v = m.predict(g); call = callOf({ pHome: v.pHome, diff: v.diff, rh: v.rh, ra: v.ra, xt: rates.total(g.home, g.away), frozen: null }, null); }
+    if (MD && !call.xv && g.state === 'final' && g.hs !== null) { const x = MD.past(g.id); if (x) { call = xCall(call, x); recalled++; } }
     Object.assign(row, call);
     const line = row.line;
     if (g.state === 'final' && g.hs !== null) {
@@ -530,7 +544,7 @@ async function main() {
     out.push(row);
   }
   if (rebuilt) log(`${rebuilt} calls an older job recomputed after puck drop put back to the call shown before it`);
-  if (!SCORES) log(MD ? `pick'em models (${MD.M.v}): ${modelCalls} games to come called by Alpha, the Joker and the ELO Model` : "pick'em models: no data/models.json, no call");
+  if (!SCORES) log(MD ? `the game model (${MD.M.v}): ${modelCalls} games to come called, ${recalled} finals from before it called by it once` : 'the game model: no data/models.json, the call the ratings\' alone');
   if (!SCORES) log(`lines: ${lineCount.games} game${lineCount.games === 1 ? '' : 's'} to come priced this run (${Object.entries(lineCount.books).map(([b, n]) => `"${b}" ${n}`).join(', ') || 'no book'}); DraftKings ids on ${lineCount.read + lineCount.carried} of them (${lineCount.read} read, ${lineCount.carried} carried from the last state; ${lineCount.full} with an id for every price${lineCount.event ? `; ${lineCount.event} more with DraftKings' event and no outcome id` : ''})`);
 
   /* the record: straight up on every game, and on the moneyline, the puck line and the total where a side was taken */
@@ -575,15 +589,11 @@ async function main() {
   const C = fs.existsSync(path.join(DATA, 'corr.json')) ? JSON.parse(fs.readFileSync(path.join(DATA, 'corr.json'), 'utf8')) : null;
   const sgp = C && C.rho && C.hold ? { rho: C.rho, hold: C.hold, measured: C.measured || null } : null;
   const box = boxWindow(out);
-  /* the pick'em models for the page: their constants' sha, the fit and its walk-forward table (data/models.json), and the finals of
-     this season played before they existed, called afterwards on what was known before each puck drop (data/models_backtest.json,
-     written once by `node tools/models.js --backtest`), which the Pick'em counts and says so */
+  /* the game model for the page: its constants' sha, the fit and its walk-forward table (data/models.json) */
   const modelsOf = () => {
     const f = path.join(DATA, 'models.json'); if (!fs.existsSync(f)) return null;
-    const M = JSON.parse(fs.readFileSync(f, 'utf8')), bf = path.join(DATA, 'models_backtest.json');
-    const B = fs.existsSync(bf) ? JSON.parse(fs.readFileSync(bf, 'utf8')) : null;
-    const back = B && B.games ? Object.fromEntries(Object.entries(B.games).filter(([id]) => out.some(r => r.id === id && !r.models))) : {};
-    return { v: M.v, fitted: M.fitted, beta: M.elo.beta, report: M.report, backtest: { made: B ? B.made : null, games: back } };
+    const M = JSON.parse(fs.readFileSync(f, 'utf8'));
+    return { v: M.v, fitted: M.fitted, report: M.report };
   };
   const pickem = modelsOf();
   /* `removed`: the games taken off the schedule since the last published state, each with the feed's

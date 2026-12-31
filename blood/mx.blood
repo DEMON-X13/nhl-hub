@@ -1,0 +1,225 @@
+namespace pjport
+
+// tools/models.js's Model X search (nhl v44): every setting of the grid (the averages' weight on the newest game, their carry between
+// seasons, the ridge penalty) scored on the walk-forward of the finished seasons, each fit by Newton's method on scaled columns.
+// Reads NHL_MX_IN (mxInput's JSON), writes NHL_MX_OUT as mxSearchText does, byte for byte: every sum and product in the
+// JavaScript's order.
+
+priv fn mx_nan() -> f64 { let z = 0.0
+    z / z }
+
+priv const MX_LN2: f64 = 0.6931471805599453
+
+// exp and ln of + - * / and floor alone, models.js's mxExp and mxLn step for step
+priv fn mx_exp(x0: f64) -> f64 {
+    let x = x0
+    if x > 700.0 { x = 700.0 }
+    if x < -700.0 { x = -700.0 }
+    let k = std.f64.floor(x / MX_LN2 + 0.5)
+    let r = x - k * MX_LN2
+    let t: f64 = 1.0
+    let i: f64 = 24.0
+    while i >= 1.0 { t = 1.0 + t * r / i; i -= 1.0 }
+    let s: f64 = 1.0
+    if k > 0.0 { let j: f64 = 0.0; while j < k { s *= 2.0; j += 1.0 } } else { let j: f64 = 0.0; while j < -k { s /= 2.0; j += 1.0 } }
+    t * s
+}
+priv fn mx_ln(x0: f64) -> f64 {
+    let x = x0
+    let e: f64 = 0.0
+    while x >= 2.0 { x /= 2.0; e += 1.0 }
+    while x < 1.0 { x *= 2.0; e -= 1.0 }
+    let u = (x - 1.0) / (x + 1.0)
+    let u2 = u * u
+    let t: f64 = 0.0
+    let i: f64 = 39.0
+    while i >= 1.0 { t = 1.0 / i + u2 * t; i -= 2.0 }
+    2.0 * u * t + e * MX_LN2
+}
+priv fn mx_sig(z: f64) -> f64 { 1.0 / (1.0 + mx_exp(-z)) }
+
+priv fn mx_nums(c: std.json.Cursor) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let cc = c
+    while (cc.next_elem() ?? .None) is .Some(e) { out.push(e.as_f64() ?? 0.0) }
+    out
+}
+
+/// A game: its season, the result, the Elo's log-odds, the two clubs and each club's six numbers (a NaN where there is none);
+/// `has` whether MoneyPuck had the club's row at all.
+pub struct MxG { season: f64, win: f64, elo: f64, h: u64, a: u64, hv: Vec<f64>, av: Vec<f64>, hhas: bool, ahas: bool }
+
+// a club's row: its six numbers (a NaN where MoneyPuck had none), then 1 where the row is there at all, else 0
+priv fn mx_row(c: std.json.Cursor) -> Vec<f64> {
+    let v: Vec<f64> = []
+    if (c.kind() ?? std.json.Kind.Null) is .Null {
+        for _ in 0..6 { v.push(mx_nan()) }
+        v.push(0.0)
+        return v
+    }
+    let cc = c
+    while (cc.next_elem() ?? .None) is .Some(e) {
+        if (e.kind() ?? std.json.Kind.Null) is .Null { v.push(mx_nan()) } else { v.push(e.as_f64() ?? 0.0) }
+    }
+    v.push(1.0)
+    v
+}
+
+priv fn mx_cell(r: std.json.Cursor, i: u64) -> f64 { (r.index(i) catch { _ => { return 0.0 } }).as_f64() ?? 0.0 }
+
+/// The rows of inputs before each game (flat, 8 a row: 1, the Elo's log-odds, the six gaps), on averages of weight a and carry c.
+priv fn mx_features(gs: Vec<MxG>, nt: u64, a: f64, c: f64) -> Vec<f64> {
+    let lg: Vec<f64> = [0.0, 0.9, 0.0, 0.0, 0.0, 0.5]
+    let t: Vec<f64> = Vec.filled(nt * 6, 0.0)
+    let made: Vec<bool> = Vec.filled(nt, false)
+    let out: Vec<f64> = []
+    let season: f64 = -1.0
+    let first = true
+    for g in gs {
+        if !first && g.season != season {
+            for i in 0..nt { if made[i] { for q in 0..6 { t[i * 6 + q] = lg[q] + (t[i * 6 + q] - lg[q]) * c } } }
+        }
+        first = false
+        season = g.season
+        if !made[g.h] { made[g.h] = true; for q in 0..6 { t[g.h * 6 + q] = lg[q] } }
+        if !made[g.a] { made[g.a] = true; for q in 0..6 { t[g.a * 6 + q] = lg[q] } }
+        out.push(1.0)
+        out.push(g.elo)
+        for q in 0..6 { out.push(t[g.h * 6 + q] - t[g.a * 6 + q]) }
+        if g.hhas { for q in 0..6 { if !std.f64.is_nan(g.hv[q]) { t[g.h * 6 + q] += a * (g.hv[q] - t[g.h * 6 + q]) } } }
+        if g.ahas { for q in 0..6 { if !std.f64.is_nan(g.av[q]) { t[g.a * 6 + q] += a * (g.av[q] - t[g.a * 6 + q]) } } }
+    }
+    out
+}
+
+/// Gauss-Jordan with partial pivoting on a k x (k+1) matrix, flat: the solution.
+priv fn mx_solve(mut m: Vec<f64>, k: u64) -> Vec<f64> {
+    let w = k + 1
+    for c in 0..k {
+        let piv = c
+        for r in (c + 1)..k { if std.f64.abs(m[r * w + c]) > std.f64.abs(m[piv * w + c]) { piv = r } }
+        if piv != c { for q in 0..w { let x = m[c * w + q]; m[c * w + q] = m[piv * w + q]; m[piv * w + q] = x } }
+        for r in 0..k {
+            if r != c {
+                let f = m[r * w + c] / m[c * w + c]
+                for q in c..w { m[r * w + q] -= f * m[c * w + q] }
+            }
+        }
+    }
+    let d: Vec<f64> = []
+    for i in 0..k { d.push(m[i * w + k] / m[i * w + i]) }
+    d
+}
+
+/// The ridge fit on the rows chosen (`rows`, indices into the flat X) and the weights on the raw columns.
+priv fn mx_ridge(x: Vec<f64>, y: Vec<f64>, rows: Vec<u64>, l2: f64) -> Vec<f64> {
+    let k: u64 = 8
+    let n = rows.len()
+    let nf = n.to_f64()
+    let sd: Vec<f64> = [1.0]
+    for j in 1..k {
+        let m: f64 = 0.0
+        for i in rows { m += x[i * k + j] }
+        m /= nf
+        let v: f64 = 0.0
+        for i in rows { v += (x[i * k + j] - m) * (x[i * k + j] - m) }
+        let s = std.f64.sqrt(v / nf)
+        sd.push(if s == 0.0 || std.f64.is_nan(s) { 1.0 } else { s })
+    }
+    let w: Vec<f64> = Vec.filled(k, 0.0)
+    for it in 0..30 {
+        let m: Vec<f64> = Vec.filled(k * (k + 1), 0.0)
+        for i in rows {
+            let z: f64 = 0.0
+            for j in 0..k { z += w[j] * (x[i * k + j] / sd[j]) }
+            let p = mx_sig(z)
+            let e = p - y[i]
+            let v = p * (1.0 - p)
+            for a in 0..k {
+                let xa = x[i * k + a] / sd[a]
+                m[a * (k + 1) + k] += e * xa
+                for b in 0..k { m[a * (k + 1) + b] += v * xa * (x[i * k + b] / sd[b]) }
+            }
+        }
+        for a in 1..k {
+            m[a * (k + 1) + k] += l2 * nf * w[a]
+            m[a * (k + 1) + a] += l2 * nf
+        }
+        let d = mx_solve(mut m, k)
+        let small = true
+        for i in 0..k { w[i] = w[i] - d[i]; if !(std.f64.abs(d[i]) < 0.000000000001) { small = false } }
+        if small { break }
+    }
+    let out: Vec<f64> = []
+    for j in 0..k { out.push(w[j] / sd[j]) }
+    out
+}
+
+pub fn mx_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    let in_f = std.sys.Env.var("NHL_MX_IN") ?? ""
+    let out_f = std.sys.Env.var("NHL_MX_OUT") ?? ""
+    let text = read(in_f)
+    if text.is_empty() || out_f.is_empty() { std.sys.Stdio.eprintln("nhl mxsearch: NHL_MX_IN and NHL_MX_OUT"); return 2 }
+    let t0 = std.sys.Clock.now()
+    let bytes = std.bytes.of_str(text)
+    let c = std.json.Cursor.new(bytes.view_of())
+    let grid = c.field("grid") ?? std.json.Cursor.new([])
+    let ga = mx_nums(grid.field("a") ?? std.json.Cursor.new([]))
+    let gc = mx_nums(grid.field("carry") ?? std.json.Cursor.new([]))
+    let gl = mx_nums(grid.field("l2") ?? std.json.Cursor.new([]))
+    let first = (c.field("first") ?? std.json.Cursor.new([])).as_f64() ?? 0.0
+    let walk = mx_nums(c.field("walk") ?? std.json.Cursor.new([]))
+    let gs: Vec<MxG> = []
+    let nt: u64 = 0
+    let gg = c.field("games") ?? std.json.Cursor.new([])
+    while (gg.next_elem() ?? .None) is .Some(r) {
+        let h = mx_cell(r, 3).to_u64()
+        let a = mx_cell(r, 4).to_u64()
+        let hv = mx_row(r.index(5) catch { _ => { return 1 } })
+        let av = mx_row(r.index(6) catch { _ => { return 1 } })
+        let hhas = hv[6] == 1.0
+        let ahas = av[6] == 1.0
+        if h + 1 > nt { nt = h + 1 }
+        if a + 1 > nt { nt = a + 1 }
+        gs.push(MxG { season: mx_cell(r, 0), win: mx_cell(r, 1), elo: mx_cell(r, 2), h, a, hv, av, hhas, ahas })
+    }
+    let y: Vec<f64> = []
+    for g in gs { y.push(g.win) }
+    let table: Vec<str> = []
+    let best_a: f64 = 0.0
+    let best_c: f64 = 0.0
+    let best_l: f64 = 0.0
+    let best_ll: f64 = 0.0
+    let have = false
+    for a in ga {
+        for cc in gc {
+            let x = mx_features(gs, nt, a, cc)
+            for l2 in gl {
+                let ll: f64 = 0.0
+                let n: f64 = 0.0
+                for s in walk {
+                    let tr: Vec<u64> = []
+                    for i in 0..gs.len() { if gs[i].season >= first && gs[i].season < s { tr.push(i) } }
+                    let w = mx_ridge(x, y, tr, l2)
+                    for i in 0..gs.len() {
+                        if gs[i].season == s {
+                            let z: f64 = 0.0
+                            for j in 0..8 { z += w[j] * x[i * 8 + j] }
+                            let p = std.f64.min(0.999, std.f64.max(0.001, mx_sig(z)))
+                            ll -= y[i] * mx_ln(p) + (1.0 - y[i]) * mx_ln(1.0 - p)
+                            n += 1.0
+                        }
+                    }
+                }
+                ll /= n
+                table.push("[${js_num(a)},${js_num(cc)},${js_num(l2)},${js_num(ll)}]")
+                if !have || ll < best_ll { have = true; best_a = a; best_c = cc; best_l = l2; best_ll = ll }
+            }
+        }
+    }
+    let body = "{\"best\":{\"a\":${js_num(best_a)},\"carry\":${js_num(best_c)},\"l2\":${js_num(best_l)},\"logloss\":${js_num(best_ll)}},\"table\":[\n${std.text.join(table, ",\n")}\n]}\n"
+    let _ = std.sys.Fs.write(out_f, std.bytes.of_str(body)) catch { _ => { return 1 } }
+    let t1 = std.sys.Clock.now()
+    std.sys.Stdio.write_out("Model X's search (Blood): ${table.len()} settings, ms ${(t1 - t0) / 1000000}\n") catch { _ => { return 1 } }
+    0
+}

@@ -5,6 +5,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Cloc
     let what = std.sys.Env.arg(0) ?? ""
     if what == "players" { return players_main() }
     if what == "props" { return props_main() }
-    std.sys.Stdio.eprintln("usage: nhl players | nhl props")
+    if what == "mxsearch" { return mx_main() }
+    std.sys.Stdio.eprintln("usage: nhl players | nhl props | nhl mxsearch")
     2
 }

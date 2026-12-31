@@ -1346,8 +1346,20 @@ and DraftKings.
   whole club's goaltending, not the night's starter), save percentage, 5-on-5 goal differential, expected goals for less against
   (score-, venue- and flurry-adjusted), net special teams in expected goals (5 on 4 and 4 on 5), the 5-on-5 shot attempts share. **No
   market in it**: with DraftKings' line among its inputs it was the line again (walk-forward 0.6642, the market's own 0.6642).
-- **How it did before it shipped** (walk-forward, log loss and straight up): 2023-24 0.6552 (61.0%), 2024-25 0.6628 (58.8%), 2025-26
-  0.6849 (55.5%); this season to 30 December, out of sample, 0.6602 and 58.1% where the call was 0.6549 and 61.1% and DraftKings 61.5%.
+- **Its search** (nhl v44, the owner's "do the fitting method but move to blood, since i really want to test blood to its max"):
+  `node tools/models.js fit` chooses the averages' weight on the newest game (0.04 to 0.2), their carry between seasons (0 to 0.7)
+  and a ridge penalty on scaled columns (0 to 0.3), 245 settings, by the pooled walk-forward log loss of the finished seasons
+  (`mxSearch`, a pure function of `mxInput`'s plain input), then fits on the setting chosen (`mx.P`: 0.2, 0.7, 0.03 on 31 December
+  2026). The search is Blood's where `NHL_BLOOD` names the binary (`nhl mxsearch`, blood/mx.blood), and `NHL_BLOOD_CHECK=1` holds
+  Blood's answer to the JavaScript's byte for byte, every setting's log loss to the last digit; to get there both use their own exp and
+  ln made of + - * / and floor (`mxExp`, `mxLn`), since Math.exp and Blood's exp parted in the last bit. 3.0 s in Blood, 6.0 s in
+  JavaScript. A wider grid (weight 0.4, carry 1) scored a hair better on the finished seasons and worse this season, and a carry of
+  1 keeps a club's whole last season into October: the bounds are hockey's, not the search's. A refit (a new `vx`) gives every final
+  the new model's replay once, as a final from before Model X gains it; the smoke's frozen-call check lets only that through.
+- **How it did** (walk-forward, log loss and straight up): before the search 2023-24 0.6552 (61.0%), 2024-25 0.6628 (58.8%), 2025-26
+  0.6849 (55.5%), this season to 30 December 0.6602 and 58.1% (368-265); on the search's setting 0.6555, 0.6613, 0.6830 and this
+  season 0.6608 and 58.9% (373-260), where the call was 0.6549 and 61.1% and DraftKings 61.5%. The finished seasons chose the setting,
+  so their walk-forward is flattered; this season is out of sample.
   None of its stats added to the call's model over the line (tested on the same seasons: research/model-x in the project's files).
 - **The call** carries it as `models.mx = { v, pHome }`, frozen with the rest; a final from before it gained its chance once from the
   model's replay (what was known before its puck drop), the smoke's frozen-call check letting only that through. THE GAME MODEL holds
@@ -2233,7 +2245,8 @@ terms and gated, on the spec of 12 November 2026 (its section 7's recommendation
 ### Blood
 
 The owner's call of 30 December 2026 (a pilot on a side branch, then "Switch the live job to them"): two of the job's steps run
-in Blood (Anomaly's language, 0.0.28, pre-alpha) since then. `blood/` is one package, one binary `nhl`: `nhl players` is
+in Blood (Anomaly's language, 0.0.28, pre-alpha) since then, and since nhl v44 Model X's search in the game model's refit (`nhl
+mxsearch`, under Model X), which the job never runs. `blood/` is one package, one binary `nhl`: `nhl players` is
 `tools/players.js`'s daily run and `nhl props` the numbers of `tools/props.js`'s (the walks over the box scores, the projections
 and the shadow ledger, all but ESPN's two reads, which stay JavaScript: Blood's standard library has no HTTPS client). The
 JavaScript stays the source of truth and the fallback: `tools/blood.js` runs Blood's step where `NHL_BLOOD` names the binary

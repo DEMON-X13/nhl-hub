@@ -745,10 +745,11 @@ function sPool(sl, kinds, off, reads) {
    price worked in leg order, as the page and the record work them. Memoised on the pool (its legs' ids and numbers) and the price, since
    holdSuggest runs at many clocks and after every read */
 const S_CAP = 4, S_TIE = 1e-9, S_PICK = 'likeliest-any', S_CHANCE = 'fair';      // nhl v36: the owner's 19 December 2026 call, at most 4 legs ranked by DraftKings' fair chance      // the owner's 11 November 2026 call: ranked by the model
-const S_LV_MEMO = new Map();
-function sLevel(legs, minDec, chance) {
+const S_LV_MEMO = new Map(), sPickOf = size => size ? 'likeliest-legs' : S_PICK;      // nhl v42: a sized level (Medium 3, Aggressive 4) is the likeliest of exactly its size, whatever it pays
+function sLevel(legs, minDec, chance, size) {
   chance = chance || S_CHANCE;
-  const memo = `${chance}|${minDec}|` + legs.map(L => `${L.id}:${L.p}:${L.fair}:${L.dec}`).join(';');
+  const CAP = size || S_CAP, least = size || 2;
+  const memo = `${chance}|${minDec}|${size || ''}|` + legs.map(L => `${L.id}:${L.p}:${L.fair}:${L.dec}`).join(';');
   if (S_LV_MEMO.has(memo)) return S_LV_MEMO.get(memo);
   const ch = chance === 'fair' ? (L => L.fair) : (L => L.p), oth = chance === 'fair' ? (L => L.p) : (L => L.fair), need = minDec * (1 - S_TIE);
   const near = (a, b) => Math.abs(a - b) <= S_TIE * Math.max(a, b);
@@ -757,12 +758,12 @@ function sLevel(legs, minDec, chance) {
   const games = [...by.values()].map(gl => gl.filter(B => !gl.some(A => A !== B && ch(A) > ch(B) * (1 + S_TIE) && A.dec >= B.dec)).sort((a, b) => ch(b) - ch(a)));
   const m = games.length, top = games.map(gl => Math.max(...gl.map(L => L.dec)));
   /* reach[i][r]: the most r more legs of games i on can add to the price */
-  const reach = []; reach[m] = [1].concat(new Array(S_CAP).fill(1));
-  for (let i = m - 1; i >= 0; i--) { reach[i] = [1]; for (let r = 1; r <= S_CAP; r++) reach[i][r] = Math.max(reach[i + 1][r], top[i] * reach[i + 1][r - 1]); }
+  const reach = []; reach[m] = [1].concat(new Array(CAP).fill(1));
+  for (let i = m - 1; i >= 0; i--) { reach[i] = [1]; for (let r = 1; r <= CAP; r++) reach[i][r] = Math.max(reach[i + 1][r], top[i] * reach[i + 1][r - 1]); }
   let best = null; const chosen = [];
   const go = (i, p, d, o) => {
-    if (chosen.length >= 2 && d >= need) { const q = { p, d, n: chosen.length, o, key: chosen.map(x => x.id).sort().join(','), legs: chosen.slice() }; if (better(q, best)) best = q; return; }
-    if (i >= m || chosen.length >= S_CAP || d * reach[i][S_CAP - chosen.length] < need) return;
+    if (chosen.length >= least && d >= need) { const q = { p, d, n: chosen.length, o, key: chosen.map(x => x.id).sort().join(','), legs: chosen.slice() }; if (better(q, best)) best = q; return; }
+    if (i >= m || chosen.length >= CAP || d * reach[i][CAP - chosen.length] < need) return;
     for (const L of games[i]) { const np = p * ch(L); if (best && np < best.p * (1 - S_TIE)) continue; chosen.push(L); go(i + 1, np, d * L.dec, o * (oth(L) || 0)); chosen.pop(); }
     go(i + 1, p, d, o);
   };
@@ -823,7 +824,7 @@ function sWide(sl, pool) {
   return '';
 }
 /* the levels (nhl v31): [id, label, the least legs, no floor, the least decimal]; the rule before, whose locked days keep their words */
-const TIERS = [['safe', 'Safe', 2, 0, 2.1], ['med', 'Medium', 2, 0, 4], ['aggr', 'Aggressive', 2, 0, 8]];        // Extreme went in nhl v14
+const TIERS = [['safe', 'Safe', 2, 0, 2.1], ['med', 'Medium', 3, 0, 1, 3], ['aggr', 'Aggressive', 4, 0, 1, 4]];        // Extreme went in nhl v14; nhl v42: Medium and Aggressive the likeliest 3 and 4 legs, no least price
 const TIERS_V30 = [['safe', 'Safe', 2, 0], ['med', 'Medium', 3, 0.25], ['aggr', 'Aggressive', 4, 0.12]];
 const sClock = ms => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 const sDayClock = ms => new Date(ms).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
@@ -939,10 +940,11 @@ const sSet = dd => S.suggest && S.suggest.sets && S.suggest.sets[dd] || null;
 const sLockAt = dd => { const e = sSet(dd); return Math.min(sDayLock(dd), e ? Date.parse(e.lock) : Infinity); };
 const sDayOpen = (dd, ms) => S.games.some(g => g.date === dd) && !S.games.some(g => g.date === dd && sStarted(g, ms)) && ms < sLockAt(dd);
 function sDayPool(dd, ms, reads) { const games = S.games.filter(g => g.date === dd && !sStarted(g, ms)); return sPool({ games }, S_KINDS, [], reads); }
-function sSpWhy(dd, pool, minDec) {
+function sSpWhy(dd, pool, minDec, size) {
   const m = pool.m, t = PBS.day(dd);
   if (m === 0) return `No leg on ${t} qualifies: the model rates none at or above DraftKings' price, at 45% to 97% and not far off the market.`;
   if (m < 2) return `Only ${m} of the ${pool.tickable.length} games on ${t} has a leg the model rates at or above DraftKings' price (one leg a game).`;
+  if (size) return `Only ${m} games on ${t} have a leg that qualifies: a ${size}-leg parlay needs ${size} (one leg a game).`;
   return `No parlay of ${t}'s legs pays ${PBS.toAm(minDec)} or more (one leg a game).`;
 }
 function sSpWide(dd, pool) {
@@ -981,6 +983,8 @@ function sSpResult(t, legs) {
 }
 /* a level's rule line and its title by the rule it carries (nhl v31), or the v30 rule's words for a level locked before it (no pick) */
 function sRuleWords(id, t) {
+  const by = t.chance === 'fair' ? "DraftKings' fair chance" : "the site's model (the props model on player lines)";
+  if (t.pick === 'likeliest-legs') return [`likeliest ${t.size} legs`, `The likeliest ${t.size}-leg parlay by ${by}, one leg a game, whatever it pays`];
   if (t.pick) return [`likeliest · ${PBS.toAm(t.minDec)}+`, `The likeliest parlay by ${t.chance === 'fair' ? "DraftKings' fair chance" : "the site's model (the props model on player lines)"} paying at least ${PBS.toAm(t.minDec)}: $1 returns ${PBS.short(t.minDec)} or more`];
   const [, , n, floor] = TIERS_V30.find(x => x[0] === id), pct = Math.round(floor * 100);
   return !floor ? ['likeliest pair', 'The likeliest 2-leg parlay by the model'] : t.likeliest ? [`likeliest ${n} legs`, `No ${n}-leg parlay lands ${pct}% of the time by the model: the likeliest ${n} legs`]
@@ -1018,7 +1022,7 @@ function sEras(L, season) {
     const e = L.days[dd]; if (SG.seasonOf(dd) !== season || !e.grade) continue;
     for (const [id] of TIERS) {
       const t = e.tiers[id], g = e.grade[id]; if (!t || !g) continue;
-      const k = t.pick ? `${t.pick} ${t.minDec} ${t.chance}` : 'v30', E = out[id][k] || (out[id][k] = { from: dd, to: dd, graded: 0, won: 0, lost: 0, push: 0, units: 0, exp_model: 0, exp_fair: 0 });
+      const k = t.pick ? `${t.pick} ${t.size || t.minDec} ${t.chance}` : 'v30', E = out[id][k] || (out[id][k] = { from: dd, to: dd, graded: 0, won: 0, lost: 0, push: 0, units: 0, exp_model: 0, exp_fair: 0 });
       E.to = dd;
       if (g.result === 'pending') continue;
       if (g.result === 'push') { E.push++; continue; }
@@ -1032,18 +1036,18 @@ function sEras(L, season) {
 /* a record pill's title by this smoke's own wording: the level's whole record, then each rule's own where it has had one before today's
    ("of them 25 under the earlier rule (3 legs, best return at 25%+), to Nov 12: 4–21, −2.56 units; 2 since Nov 13 (likeliest paying
    +300 or more): 1–1, +2.00 units") */
-function sRecTitle(id, label, minDec, t, since, eras) {
+function sRecTitle(id, label, minDec, t, since, eras, size) {
   const un = v => { const r = Math.round(v * 100) / 100; return (r > 0 ? '+' : r < 0 ? '−' : '') + Math.abs(r).toFixed(2); }, f1 = v => (+v || 0).toFixed(1), pl = (n, x) => `${n} ${x}${n === 1 ? '' : x === 'push' ? 'es' : 's'}`;
   const md = dd => new Date(dd + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   let title = `${label}: ${t.won} won of ${t.graded} graded${since ? ` since ${PBS.day(since)}` : ''}${t.graded ? `; wins expected ${f1(t.exp_fair)} by DraftKings' fair chance${t.fair_n < t.graded ? ` (on the ${t.fair_n} with one)` : ''}, ${f1(t.exp_model)} by the model` : ''}`
     + (t.push ? `; ${pl(t.push, 'push')}, the stake back` : '') + (t.none ? `; ${pl(t.none, 'day')} with no ${label} parlay` : '') + (t.replay ? `; ${t.replay} of them rebuilt afterwards on today's models, from the state the site published before that day's first puck drop` : '');
   if (!eras) return title;
-  const cur = `${S_PICK} ${minDec} ${S_CHANCE}`, list = Object.entries(eras).filter(([, E]) => E.graded || E.push).sort((a, b) => a[1].from < b[1].from ? -1 : a[1].from > b[1].from ? 1 : a[0] < b[0] ? -1 : 1);
+  const cur = `${sPickOf(size)} ${size || minDec} ${S_CHANCE}`, list = Object.entries(eras).filter(([, E]) => E.graded || E.push).sort((a, b) => a[1].from < b[1].from ? -1 : a[1].from > b[1].from ? 1 : a[0] < b[0] ? -1 : 1);
   if (!list.some(([k]) => k !== cur)) return title;
   return title + '; of them ' + list.map(([k, E]) => {
     const rec = `${E.won}–${E.lost}${E.push ? `, ${pl(E.push, 'push')}` : ''}, ${un(E.units)} units`;
     if (k === 'v30') { const V = TIERS_V30.find(x => x[0] === id); return `${E.graded} under the earlier rule (${!V[3] ? 'the likeliest pair' : `${V[2]} legs, best return at ${Math.round(V[3] * 100)}%+`}), to ${md(E.to)}: ${rec}`; }
-    const [, m, c] = k.split(' '), how = `likeliest${c === S_CHANCE ? '' : c === 'fair' ? " by DraftKings' fair chance" : ' by the model'} paying ${PBS.toAm(+m)} or more`;
+    const [pk, m, c] = k.split(' '), byW = c === S_CHANCE ? '' : c === 'fair' ? " by DraftKings' fair chance" : ' by the model', how = pk === 'likeliest-legs' ? `likeliest ${m} legs${byW}` : `likeliest${byW} paying ${PBS.toAm(+m)} or more`;
     return k === cur ? `${E.graded} since ${md(E.from)} (${how}): ${rec}` : `${E.graded} from ${md(E.from)} to ${md(E.to)} (${how}): ${rec}`;
   }).join('; ');
 }
@@ -1054,7 +1058,7 @@ function holdSuggest(w, ms, tag) {
   chk(canon(secs) === canon(days), `${tag}: the Suggested Parlays tab shows ${days.join(' and ') || 'no day'} (${secs.join(', ') || 'none'})`);
   /* the one dated line on the change of rule: for seven days from the publish that first carried it, by the publish's Eastern date */
   { const c = S.suggest && S.suggest.change, el = d.getElementById('spChange');
-    const want = c && c.from && c.at && etDate(Date.parse(S.published)) < addD(etDate(Date.parse(c.at)), 7) ? `From ${new Date(c.from + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })} each level is the likeliest parlay paying +110, +300 or +700 or more; each pill's title keeps the earlier levels apart.` : '';
+    const want = c && c.from && c.at && etDate(Date.parse(S.published)) < addD(etDate(Date.parse(c.at)), 7) ? `From ${new Date(c.from + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })} Safe the likeliest paying +110 or more, Medium the likeliest 3 legs and Aggressive the likeliest 4 legs; each pill's title keeps the earlier levels apart.` : '';
     chk(!!el && (want ? !el.hidden && txt(el) === want : el.hidden), `${tag}: the change of rule ${want ? `says "${want}"` : 'says nothing'} (${el && !el.hidden ? txt(el) : 'hidden'})`); }
   if (!days.length) { chk(!!d.getElementById('spWide'), `${tag}: with no day to show the tab says why (${txt(d.getElementById('spWide'))})`); return out; }
   for (const dd of days) {
@@ -1075,21 +1079,21 @@ function holdSuggest(w, ms, tag) {
       chk(cards.length === 3 && !sec.querySelector('.pb-tier[data-tier="xtrm"]'), `${dt}: three levels, Safe, Medium and Aggressive`);
       /* what the page hands the record (pbDayLevels): each level with the rule that chose it, its numbers its legs' in leg order */
       const given = JSON.parse(w.eval(`JSON.stringify(pbDayLevels(${JSON.stringify(dd)}))`)), levels = {};
-      for (const [id, label, , , minDec] of TIERS) {
+      for (const [id, label, , , minDec, size] of TIERS) {
         const el = sec.querySelector(`.pb-tier[data-tier="${id}"]`); if (!el) { chk(false, `${dt}: no ${label} card`); continue; }
-        const shown = [...el.querySelectorAll('.pb-tl')].map(x => x.dataset.id), b = sLevel(pool.legs, minDec), gv = given.levels[id];
+        const shown = [...el.querySelectorAll('.pb-tl')].map(x => x.dataset.id), b = sLevel(pool.legs, minDec, undefined, size), gv = given.levels[id];
         if (!b) {
-          chk(el.classList.contains('none') && !el.querySelector('.pb-tc') && txt(el.querySelector('.pb-empty')) === sSpWhy(dd, pool, minDec) && gv === null, `${dt}: ${label} is empty, with no size pill: "${sSpWhy(dd, pool, minDec)}" (${txt(el.querySelector('.pb-empty')) || 'a parlay drawn'}${gv ? ', handed to the record' : ''})`);
+          chk(el.classList.contains('none') && !el.querySelector('.pb-tc') && txt(el.querySelector('.pb-empty')) === sSpWhy(dd, pool, minDec, size) && gv === null, `${dt}: ${label} is empty, with no size pill: "${sSpWhy(dd, pool, minDec, size)}" (${txt(el.querySelector('.pb-empty')) || 'a parlay drawn'}${gv ? ', handed to the record' : ''})`);
           levels[id] = null; continue;
         }
-        chk(JSON.stringify(shown) === JSON.stringify(b.legs.map(L => L.id)), `${dt}: ${label} is this smoke's search's likeliest paying ${PBS.toAm(minDec)} or more: ${b.legs.map(L => L.id).join(', ')} (page: ${shown.join(', ')})`);
+        chk(JSON.stringify(shown) === JSON.stringify(b.legs.map(L => L.id)), `${dt}: ${label} is this smoke's search's likeliest ${size ? `${size} legs` : `paying ${PBS.toAm(minDec)} or more`}: ${b.legs.map(L => L.id).join(', ')} (page: ${shown.join(', ')})`);
         { const gl = gv ? gv.legs : [], gm = new Set(gl.map(L => L.game)), pr = gl.reduce((a, L) => a * L.p, 1), dc = gl.reduce((a, L) => a * PBS.decOf(L.price), 1), fr = gl.reduce((a, L) => a === null || L.fair === null ? null : a * L.fair, 1);
-          chk(!!gv && gv.pick === S_PICK && gv.minDec === minDec && gv.chance === S_CHANCE && !('likeliest' in gv) && JSON.stringify(gl.map(L => L.id)) === JSON.stringify(shown) && gl.length >= 2 && gl.length <= Math.min(S_CAP, pool.m) && gm.size === gl.length
+          chk(!!gv && gv.pick === sPickOf(size) && gv.size === size && gv.minDec === minDec && gv.chance === S_CHANCE && !('likeliest' in gv) && (!size || gl.length === size) && JSON.stringify(gl.map(L => L.id)) === JSON.stringify(shown) && gl.length >= 2 && gl.length <= Math.min(S_CAP, pool.m) && gm.size === gl.length
             && Math.abs(gv.p - pr) <= 1e-12 && Math.abs(gv.dec - dc) <= 1e-12 * dc && (fr === null ? gv.fair === null : Math.abs(gv.fair - fr) <= 1e-12) && gv.dec >= minDec * (1 - S_TIE) && Math.abs(gv.p - b.p) <= 1e-12 && Math.abs(gv.dec - b.d) <= 1e-12 * b.d,
             `${dt}: ${label} as the page hands it to the record: pick ${gv && gv.pick}, ${gv && gv.minDec}, by ${gv && gv.chance}, ${gl.length} legs one a game, its chance, fair chance and price its legs' in leg order, paying ${gv && PBS.toAm(gv.dec)}`); }
         const hasP = b.legs.some(L => L.prop), est = b.legs.some(L => L.fairEst);
-        const lw = sLevelWrongs(el, id, label, { legs: b.legs, p: b.p, fair: b.fair, d: b.d, pick: S_PICK, minDec, chance: S_CHANCE }, hasP, est);
-        chk(!lw.length, `${dt}: ${label}'s head and numbers: ${b.n} legs, "likeliest · ${PBS.toAm(minDec)}+", fair ${b.fair === null ? 'none' : PBS.pctW(b.fair)} and its expected return, the model's ${PBS.pctW(b.p)}${hasP ? ' (props on trial)' : ''}, ${PBS.toAm(b.d)} (${lw.join('; ')})`);
+        const lw = sLevelWrongs(el, id, label, Object.assign({ legs: b.legs, p: b.p, fair: b.fair, d: b.d, pick: sPickOf(size), minDec, chance: S_CHANCE }, size ? { size } : {}), hasP, est);
+        chk(!lw.length, `${dt}: ${label}'s head and numbers: ${b.n} legs, "${size ? `likeliest ${size} legs` : `likeliest · ${PBS.toAm(minDec)}+`}", fair ${b.fair === null ? 'none' : PBS.pctW(b.fair)} and its expected return, the model's ${PBS.pctW(b.p)}${hasP ? ' (props on trial)' : ''}, ${PBS.toAm(b.d)} (${lw.join('; ')})`);
         const pay = el.querySelector('[data-pb-pay]');
         chk(pay && txt(pay.querySelector('.v')) === PBS.money(PBS.cents(stake * b.d)) && txt(pay.querySelector('.k')) === `${PBS.short(stake)} pays`, `${dt}: ${label} pays ${PBS.money(PBS.cents(stake * b.d))} on ${PBS.short(stake)} (${pay && txt(pay)})`);
         /* every leg: the state's price, fair and model chance, its puck drop in the visitor's zone, its own Add */
@@ -1124,10 +1128,10 @@ function holdSuggest(w, ms, tag) {
       const words = `Locked since ${sDayClock(Date.parse(e.lock))}.` + (lv.length && lv.every(([id]) => res[id].result !== 'pending') ? ' Graded.' : under ? ' Under way.' : '');
       chk(txt(lockEl) === words, `${dt}: the locked set says "${words}" (${txt(lockEl)})`);
       const lb = [];
-      for (const [id, label, , , minDec] of TIERS) {
+      for (const [id, label, , , minDec, size] of TIERS) {
         const el = sec.querySelector(`.pb-tier[data-tier="${id}"]`), t = e.tiers[id]; if (!el) { lb.push(`no ${label}`); continue; }
         if (!t) {
-          const none = `No ${label} parlay was in the set: ${newRule ? `no parlay of ${PBS.day(dd)}'s legs paid ${PBS.toAm(minDec)} or more` : `too few legs qualified on ${PBS.day(dd)}`}.`;
+          const none = `No ${label} parlay was in the set: ${newRule ? (size ? `fewer than ${size} of ${PBS.day(dd)}'s games had a leg that qualified` : `no parlay of ${PBS.day(dd)}'s legs paid ${PBS.toAm(minDec)} or more`) : `too few legs qualified on ${PBS.day(dd)}`}.`;
           if (!el.classList.contains('none') || el.querySelector('.pb-tc') || txt(el.querySelector('.pb-empty')) !== none) lb.push(`${label} drawn "${txt(el)}" though the record has none ("${none}")`);
           continue;
         }
@@ -4167,10 +4171,10 @@ function rowWrongs(w, c, g, ms, MAP, lv) {
   if (!CW) ck(!!tp && tp.className === 'sl-tier' && txt(tp) === 'no call yet' && !tp.getAttribute('title'), `with no call the pill says so (${tp ? `${tp.className} ${txt(tp)}` : 'none'})`);
   else ck(!!tp && (tp.getAttribute('title') || '') === titleW, `the pill's title says what the band is and its record this season ("${titleW}": "${tp ? tp.getAttribute('title') : ''}")`);
   if (CW) ck(!!tp && tp.className === `sl-tier sl-${tier[1]}` && txt(tp) === `${tier[2]} ${conf}%`, `the confidence: the band of the larger chance shown, by 65, 60 and 55, and that percentage (${tier[2]} ${conf}%: ${tp ? `${tp.className} ${txt(tp)}` : 'none'})`);
-  const XG = Number.isFinite(g.xt) && Number.isFinite(g.mu), xa = +Math.max(0.3, (g.xt - g.mu) / 2).toFixed(1), xh = +Math.max(0.3, (g.xt + g.mu) / 2).toFixed(1), dd = Math.round(Math.abs(xa - xh) * 10) / 10, psc = cells[4].querySelector('.sl-psc'), pby = cells[4].querySelector('.sl-pby'), lead = xa > xh ? g.away : g.home;
+  const XG = Number.isFinite(g.xt) && Number.isFinite(g.mu), xa = +Math.max(0.3, (g.xt - g.mu) / 2).toFixed(1), xh = +Math.max(0.3, (g.xt + g.mu) / 2).toFixed(1), wp = (() => { if (!Number.isFinite(xa)) return null; const ra = Math.round(xa), rh = Math.round(xh); if (!pick || (pick === g.home ? rh > ra : ra > rh)) return [ra, rh]; const w2 = Math.round((xa + xh + 1) / 2); return pick === g.home ? [w2 - 1, w2] : [w2, w2 - 1]; })(), dd = wp ? Math.abs(wp[0] - wp[1]) : 0, psc = cells[4].querySelector('.sl-psc'), pby = cells[4].querySelector('.sl-pby'), lead = wp && wp[0] > wp[1] ? g.away : g.home;
   if (!XG) ck(txt(cells[4]) === 'Predicted–' && !pby && !cells[4].querySelector('.ttag') && !/NaN/.test(txt(c)), `with no goals layer for the game the prediction is a dash, never a number (${txt(cells[4])})`);
-  else ck(txt(cells[4].querySelector('.sl-plab')) === 'Predicted' && !!psc && txt(psc) === `${xa.toFixed(1)}–${xh.toFixed(1)}` && psc.title === `${A} ${xa.toFixed(1)}, ${H} ${xh.toFixed(1)}: the model's expected goals`, `the predicted score: the goals layer's two rates to a tenth, away first, whose numbers they are on its title (${psc && txt(psc)})`);
-  if (XG) ck(!!pby && (dd === 0 ? txt(pby) === 'even' && !pby.querySelector('.ttag') : txt(pby) === `${ab(lead)} by ${dd.toFixed(1)}` && !!pby.querySelector('.ttag.sl-mini') && !tagWrong(pby.querySelector('.ttag'), MAP[lead])), `its leader and "by" the difference of the two numbers shown, "even" where level (${pby && txt(pby)})`);
+  else ck(txt(cells[4].querySelector('.sl-plab')) === 'Predicted' && !!psc && txt(psc) === `${wp[0]}–${wp[1]}` && psc.title === `${A} ${xa.toFixed(1)}, ${H} ${xh.toFixed(1)}: the model's expected goals`, `the predicted score: the goals layer's two rates as whole goals, away first, the pick winning by one at the total nearest the expected where rounding leaves it level or behind, the tenths on its title (${psc && txt(psc)})`);
+  if (XG) ck(!!pby && (dd === 0 ? txt(pby) === 'even' && !pby.querySelector('.ttag') : txt(pby) === `${ab(lead)} by ${dd}` && !!pby.querySelector('.ttag.sl-mini') && !tagWrong(pby.querySelector('.ttag'), MAP[lead])), `its leader and "by" the difference of the two numbers shown, "even" where level (${pby && txt(pby)})`);
   let want;
   if (lv && lv.state === 'off') want = [lv.off === 'cancelled' ? 'Cancelled' : 'Postponed', 'at ESPN', 'sl-mwin sl-tie'];      /* ESPN's word, not a score */
   else if (!o) want = slMovedS(g, ms) ? ['0 : 0', 'start moved · call kept', 'sl-sc sl-pend'] : fin ? ['Final', null, 'sl-sc sl-pend'] : sStarted(g, ms) ? ['LIVE', null, 'sl-sc sl-pend'] : ['0 : 0', null, 'sl-sc sl-pend'];
@@ -8356,12 +8360,16 @@ async function sPlantedPools() {
       ['one leg a game', 2.1, [L('G01', 0.8, 0.7, 1.6), L('G01', 0.79, 0.7, 1.62, 'away'), L('G02', 0.3, 0.25, 3)], ['G01|home|ml', 'G02|home|ml']],
       /* a team leg and a player's line of one game: the two of them would be the likeliest (0.48 at 2.2), but one leg a game takes
          G01's moneyline with G02's (0.36 at 3.68) */
+      /* nhl v42: a sized level, the likeliest of exactly its size whatever it pays: the pair G01, G02 is likelier, the three are taken;
+         with two games none */
+      ['a sized level takes exactly its size', 1, [L('G01', 0.8, 0.7, 1.3), L('G02', 0.75, 0.7, 1.3), L('G03', 0.6, 0.5, 1.6), L('G04', 0.5, 0.45, 1.9)], ['G01|home|ml', 'G02|home|ml', 'G03|home|ml'], 3],
+      ['a sized level with too few games is none', 1, [L('G01', 0.8, 0.7, 1.3), L('G02', 0.75, 0.7, 1.3), L('G03', 0.6, 0.5, 1.6)], null, 4],
       ['one leg a game, a team leg and a player line alike', 2.1, [L('G01', 0.8, 0.7, 1.6), Object.assign(L('G01', 0.6, 0.55, 1.375), { id: 'G01|prop|900001|pts|under|0.5', kind: 'prop', prop: { pid: '900001', stat: 'pts', side: 'under', line: 0.5 } }), L('G02', 0.45, 0.4, 2.3)], ['G01|home|ml', 'G02|home|ml']],
     ];
-    for (const [what, minDec, legs, want] of pools) {
-      const got = JSON.parse(w.eval(`JSON.stringify(pbLevel(${JSON.stringify(legs)}, ${minDec}))`)), mine = sLevel(legs, minDec);
+    for (const [what, minDec, legs, want, size] of pools) {
+      const got = JSON.parse(w.eval(`JSON.stringify(pbLevel(${JSON.stringify(legs)}, ${minDec}, ${size || 0}))`)), mine = sLevel(legs, minDec, undefined, size);
       const ids = got ? got.legs.map(x => x.id) : null, mineIds = mine ? mine.legs.map(x => x.id) : null;
-      chk(JSON.stringify(ids) === JSON.stringify(want) && JSON.stringify(mineIds) === JSON.stringify(want) && (!got || (got.pick === S_PICK && got.minDec === minDec && got.chance === S_CHANCE && got.dec >= minDec * (1 - S_TIE))),
+      chk(JSON.stringify(ids) === JSON.stringify(want) && JSON.stringify(mineIds) === JSON.stringify(want) && (!got || (got.pick === sPickOf(size) && got.size === size && got.minDec === minDec && got.chance === S_CHANCE && got.dec >= minDec * (1 - S_TIE))),
         `the level rule on a planted pool: ${what} (page ${ids ? ids.join(', ') : 'none'}; this smoke's search ${mineIds ? mineIds.join(', ') : 'none'}; by hand ${want ? want.join(', ') : 'none'})`);
     }
     chk(!errs.length, `no runtime error on the planted pools: ${errs.join(' | ')}`);
@@ -8419,10 +8427,10 @@ async function suggestRecord() {
     /* this smoke's own search on the day's default pool, worked out here: each level the likeliest paying its price, carrying its rule */
     const readsS = {}; for (const [gid, x] of Object.entries((S.props && S.props.games) || {})) { const r = dkSeed(x && x.dk); if (r) readsS[gid] = r; }      // what the job's page booted on
     const pool = sPool({ games: S.games.filter(g => g.date === day && !sStarted(g, PUB)) }, S_KINDS, [], readsS);
-    for (const [id, label, , , minDec] of TIERS) {
-      const b = sLevel(pool.legs, minDec), t = e && e.tiers[id];
-      chk(b ? !!t && JSON.stringify(t.legs.map(x => x.id)) === JSON.stringify(b.legs.map(x => x.id)) && Math.abs(t.p - b.p) < 1e-4 && Math.abs(t.dec - b.d) < 1e-3 && t.pick === S_PICK && t.minDec === minDec && t.chance === S_CHANCE && t.dec >= minDec * (1 - S_TIE) : !t,
-        `${day} ${label}: the record's level is this smoke's search's, the likeliest paying ${PBS.toAm(minDec)} or more, with its rule (${t ? `${t.legs.map(x => x.id).join(', ')} ${SG.ruleKey(t)}` : 'none'}; the search ${b ? b.legs.map(x => x.id).join(', ') : 'none'})`);
+    for (const [id, label, , , minDec, size] of TIERS) {
+      const b = sLevel(pool.legs, minDec, undefined, size), t = e && e.tiers[id];
+      chk(b ? !!t && JSON.stringify(t.legs.map(x => x.id)) === JSON.stringify(b.legs.map(x => x.id)) && Math.abs(t.p - b.p) < 1e-4 && Math.abs(t.dec - b.d) < 1e-3 && t.pick === sPickOf(size) && t.size === size && t.minDec === minDec && t.chance === S_CHANCE && t.dec >= minDec * (1 - S_TIE) : !t,
+        `${day} ${label}: the record's level is this smoke's search's, the likeliest ${size ? `${size} legs` : `paying ${PBS.toAm(minDec)} or more`}, with its rule (${t ? `${t.legs.map(x => x.id).join(', ')} ${SG.ruleKey(t)}` : 'none'}; the search ${b ? b.legs.map(x => x.id).join(', ') : 'none'})`);
     }
   }
   /* an entry still to lock is a day with a line read at the publish (held above), or one with none read now whose set an earlier run took */
@@ -8444,9 +8452,9 @@ async function suggestRecord() {
     /* each pill's title: its whole record, then (nhl v31) each rule's own where the level has had one before today's, worked out here
        from the ledger's own days (a state an older job published carries no eras: none said) */
     const eras = sEras(L, S.season);
-    if (any) for (const [id, label, , , minDec] of TIERS) {
+    if (any) for (const [id, label, , , minDec, size] of TIERS) {
       const t = R.tiers[id], el = rec.querySelector(`[data-pb-rec="${id}"]`);
-      const title = sRecTitle(id, label, minDec, t, R.since, withEras ? eras[id] : null);
+      const title = sRecTitle(id, label, minDec, t, R.since, withEras ? eras[id] : null, size);
       chk(!!el && el.getAttribute('title') === title, `${label}'s pill says its record in its title: ${el && el.getAttribute('title')}`);
       if (withEras) chk(canon(t.eras) === canon(eras[id]), `${label}'s eras in the state are the ledger's days by this smoke's own sums (${JSON.stringify(t.eras).slice(0, 300)})`);
     }
@@ -8469,20 +8477,20 @@ async function suggestRecord() {
       /* the pills' titles with two eras planted (the earlier rule's and today's), and the change of rule's line: said by the publish's date
          for seven days from the publish that first carried it, gone on the seventh */
       { const P = JSON.parse(JSON.stringify(M)), at0 = Date.parse(P.published);
-        for (const [id, , , , minDec] of TIERS) { const t = P.suggest.tiers[id];
+        for (const [id, , , , minDec, size] of TIERS) { const t = P.suggest.tiers[id];
           /* the level's whole record the two eras', so its pill is drawn whatever the record held (an invented season's may hold none) */
           Object.assign(t, { graded: 27, won: 5, lost: 22, push: 1, units: -0.5555, exp_model: 7.59, exp_fair: 4.2, fair_n: 27 });
           t.eras = { v30: { from: '2026-10-13', to: '2026-11-12', graded: 25, won: 4, lost: 21, push: 1, units: -2.5555, exp_model: 6.79, exp_fair: 3.7 },
-            [`${S_PICK} ${minDec} ${S_CHANCE}`]: { from: '2026-11-13', to: '2026-11-14', graded: 2, won: 1, lost: 1, push: 0, units: 2, exp_model: 0.8, exp_fair: 0.5 } }; }
+            [`${sPickOf(size)} ${size || minDec} ${S_CHANCE}`]: { from: '2026-11-13', to: '2026-11-14', graded: 2, won: 1, lost: 1, push: 0, units: 2, exp_model: 0.8, exp_fair: 0.5 } }; }
         for (const [days, shown] of [[6, true], [7, false]]) {
           P.suggest.change = { at: new Date(at0 - days * 86400000).toISOString(), from: '2026-11-13' }; S = P;
           const e5 = [], w5 = await boot(PUB, e5, { state: JSON.stringify(P), hash: 'suggest' }), d5 = w5.document;
           if (shown) holdSuggest(w5, PUB, `the change of rule said ${days} days on`);
           const ch5 = d5.getElementById('spChange');
-          chk(ch5.hidden === !shown && (!shown || txt(ch5) === "From Nov 13 each level is the likeliest parlay paying +110, +300 or +700 or more; each pill's title keeps the earlier levels apart."), `the change of rule's line ${shown ? 'shows' : 'is gone'} ${days} days after the publish that first carried it (${ch5.hidden ? 'hidden' : txt(ch5)})`);
-          if (shown) for (const [id, label, , , minDec] of TIERS) {
-            const el = d5.querySelector(`#pbRec [data-pb-rec="${id}"]`), t = P.suggest.tiers[id], want = sRecTitle(id, label, minDec, t, P.suggest.since, t.eras);
-            chk(!!el && el.getAttribute('title') === want && /under the earlier rule/.test(want) && / since Nov 13 \(likeliest paying /.test(want), `${label}'s pill splits its eras in its title: ${el && el.getAttribute('title')}`);
+          chk(ch5.hidden === !shown && (!shown || txt(ch5) === "From Nov 13 Safe the likeliest paying +110 or more, Medium the likeliest 3 legs and Aggressive the likeliest 4 legs; each pill's title keeps the earlier levels apart."), `the change of rule's line ${shown ? 'shows' : 'is gone'} ${days} days after the publish that first carried it (${ch5.hidden ? 'hidden' : txt(ch5)})`);
+          if (shown) for (const [id, label, , , minDec, size] of TIERS) {
+            const el = d5.querySelector(`#pbRec [data-pb-rec="${id}"]`), t = P.suggest.tiers[id], want = sRecTitle(id, label, minDec, t, P.suggest.since, t.eras, size);
+            chk(!!el && el.getAttribute('title') === want && /under the earlier rule/.test(want) && / since Nov 13 \(likeliest /.test(want), `${label}'s pill splits its eras in its title: ${el && el.getAttribute('title')}`);
           }
           chk(!e5.length, `no runtime error with the eras planted: ${e5.join(' | ')}`); w5.close();
         }

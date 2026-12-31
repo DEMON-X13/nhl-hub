@@ -1036,7 +1036,7 @@ function sRecTitle(id, label, minDec, t, since, eras) {
   const un = v => { const r = Math.round(v * 100) / 100; return (r > 0 ? '+' : r < 0 ? '−' : '') + Math.abs(r).toFixed(2); }, f1 = v => (+v || 0).toFixed(1), pl = (n, x) => `${n} ${x}${n === 1 ? '' : x === 'push' ? 'es' : 's'}`;
   const md = dd => new Date(dd + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   let title = `${label}: ${t.won} won of ${t.graded} graded${since ? ` since ${PBS.day(since)}` : ''}${t.graded ? `; wins expected ${f1(t.exp_fair)} by DraftKings' fair chance${t.fair_n < t.graded ? ` (on the ${t.fair_n} with one)` : ''}, ${f1(t.exp_model)} by the model` : ''}`
-    + (t.push ? `; ${pl(t.push, 'push')}, the stake back` : '') + (t.none ? `; ${pl(t.none, 'day')} with no ${label} parlay` : '') + (t.replay ? `; ${t.replay} of them rebuilt afterwards, by the earlier rule, from the state the site published before that day's first puck drop` : '');
+    + (t.push ? `; ${pl(t.push, 'push')}, the stake back` : '') + (t.none ? `; ${pl(t.none, 'day')} with no ${label} parlay` : '') + (t.replay ? `; ${t.replay} of them rebuilt afterwards on today's models, from the state the site published before that day's first puck drop` : '');
   if (!eras) return title;
   const cur = `${S_PICK} ${minDec} ${S_CHANCE}`, list = Object.entries(eras).filter(([, E]) => E.graded || E.push).sort((a, b) => a[1].from < b[1].from ? -1 : a[1].from > b[1].from ? 1 : a[0] < b[0] ? -1 : 1);
   if (!list.some(([k]) => k !== cur)) return title;

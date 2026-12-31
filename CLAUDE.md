@@ -1592,6 +1592,13 @@ nhl v15 on the NFL hub's (`props/build/suggest_ledger.js`), with hockey's unit, 
   main` first): every day before the record began, from the last state the site published on main's first-parent line before the
   day's first puck drop (a second pass's, its lines fresh then), rebuilt by today's page at that state's clock, `src: 'replay'` with
   `from: { commit, published }`, graded as above. A day the record holds is never replaced. Run on 25 October 2026: Oct 13 to 24.
+- **Rebuilt on today's models** (31 December 2026, the owner's "yes do so from the beginning of when we started taking the records",
+  after nhl v38's game model and the props adjustments): `node tools/suggest_rebuild.js`, by hand once on a full clone, took every
+  locked day of the season again from the state published before its first puck drop, given the game model's chance (its moneyline
+  edge on that state's line) and the props adjustments on the box scores before the day, booted in today's page (today's rule,
+  DraftKings' prices as read then), `src: 'replay'`, graded on every box score of the season; the header today's rule alone. On the
+  rebuild Safe went 36-35 (+7.99 units), Medium 12-53 (-16.09), Aggressive 6-49 (-6.67), where the record as taken was 33-38, 16-50 and
+  4-56. Like the Pick'em's re-pick it is hindsight on the models (both were chosen on data through these days), the prices are not.
 - **The ledger**, `data/suggest_ledger.json`, written by the job only (a record: a hand edit rewrites history), one day a line.
   `node tools/suggest.js --check` and the smoke's THE SUGGESTED PARLAYS' RECORD hold it (`NHL_SUGGEST` and `NHL_PREV_SUGGEST` point the smoke at another ledger
   and another last one, as simulate.js does, its invented seasons each keeping a record of its own): a day locked in the last commit's ledger

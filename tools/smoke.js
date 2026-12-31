@@ -180,7 +180,10 @@ const rowIs = (r, p) => {
   const own = of(r.club), any = of(null);
   return own.length === 1 ? own[0] === String(p.id) : !own.length && any.length === 1 ? any[0] === String(p.id) : false;
 };
-const CALL = ['pHome', 'rh', 'ra', 'diff', 'mu', 'xt', 'tie', 'frozen', 'before', 'pm', 'elo', 'by', 'models', 'line', 'pick', 'mlEdge', 'mlPick', 'cover', 'plEdge', 'plPick', 'ou', 'ouEdge', 'ouPick'];
+/* the game model's replay of this season's finals (tools/models.js, nhl v38), made once a run where a check needs it */
+let X_PAST;
+const xPast = () => X_PAST !== undefined ? X_PAST : (X_PAST = require('./models').prepare(DATA, S.season, S.games, S.model.params));
+const CALL = ['pHome', 'rh', 'ra', 'diff', 'mu', 'xt', 'tie', 'frozen', 'before', 'pm', 'elo', 'by', 'models', 'xv', 'line', 'pick', 'mlEdge', 'mlPick', 'cover', 'plEdge', 'plPick', 'ou', 'ouEdge', 'ouPick'];
 
 /* boot the page with the clock at `clockMs`; resolves to the window once it has drawn. opts: state (a JSON
    string in place of the published one), store (what nhl_v1 holds before the page loads), hash, espn (a function of
@@ -379,6 +382,14 @@ function reality() {
       if (!(p.state === 'pre' || p.callV)) continue;                                // an older job's row after puck drop: put back once, not compared
       compared++;
       const moved = CALL.filter(k => JSON.stringify(g[k] ?? null) !== JSON.stringify(p[k] ?? null));
+      /* nhl v38: a final called before the game model existed is called by it once (its chance, pick, moneyline edge and side), on what
+         was known before its puck drop: the game model's own replay of it, worked again here */
+      if (!p.xv && g.xv && g.state === 'final' && moved.length) {
+        const XM = xPast(), want = XM && XM.past(g.id);
+        chk(!!want && moved.every(k => ['pHome', 'pick', 'mlEdge', 'mlPick', 'models', 'xv'].includes(k)) && JSON.stringify(g.models) === JSON.stringify(want) && g.pHome === want.x.pHome && g.pick === (want.x.pHome >= 0.5 ? 'home' : 'away'),
+          `the call on ${g.id} (${g.away}@${g.home} ${g.date}), from before the game model, called by it once: only its chance, pick and moneyline moved, to the model's own replay (${moved.join(', ')}; ${JSON.stringify(g.models)} against ${JSON.stringify(want)})`);
+        continue;
+      }
       chk(!moved.length, `the call on ${g.id} (${g.away}@${g.home} ${g.date}) moved after puck drop: ${moved.map(k => `${k} ${JSON.stringify(p[k])} -> ${JSON.stringify(g[k])}`).join('; ').slice(0, 300)}`);
     }
     if (compared) console.log(`${compared} started games' calls compared with the last published state`);
@@ -4960,7 +4971,7 @@ function gpWindowWrongs(w, g, ms) {
     const dkp = sPkLined(g.line) ? sImp(+g.line.homeML) / (sImp(+g.line.homeML) + sImp(+g.line.awayML)) : null, mk = id => { const x = sPkModel(g, id, S); return x && num(x.c.pHome) ? x.c.pHome : null; }, bt = id => { const x = sPkModel(g, id, S); return !!(x && x.bt); };
     /* Alpha, the Joker and the ELO Model: the call frozen with the game's own, else, for a final from before they existed, its backtest, said on the row.
        No Team Elo (nhl v32, the owner's "should we just scrap Team Elo model"): the club ratings alone are no pick here, as on the Pick'em Record */
-    const MW = [['The call', g.pHome, 'call'], ['The Joker', mk('joker'), 'joker', bt('joker')], ['ELO Model', mk('elom'), 'elom', bt('elom')], ['DraftKings', dkp, 'dk']].filter(r => num(r[1]));
+    const MW = [['The call', g.pHome, 'call'], ['DraftKings', dkp, 'dk']].filter(r => num(r[1]));
     const MH = [...md.querySelectorAll('.ddrow[data-gs-model]')].map(r => [r.dataset.gsModel, txt(r.querySelector('.ttag')), txt(r.querySelector('.ddelo')), txt(r.querySelector('.ddend'))]);
     const CWm = slCallS(g);      /* the call's own row reads as the list and the page write it */
     ck(eqA(MH, MW.map(([n, p, id, b]) => id === 'call' && CWm ? [n, ab(CWm.pick), `${CWm.conf}%`, ''] : [n, ab(p >= 0.5 ? g.home : g.away), PBS.pctW(Math.max(p, 1 - p)), b ? 'backtest' : ''])), `Matchup, the models: each model's pick and its chance, the call first, DraftKings last where the game has both moneylines (${JSON.stringify(MH)})`);
@@ -5005,7 +5016,7 @@ function gpWindowWrongs(w, g, ms) {
         const dtd = Array.isArray(pmS.dtd) ? pmS.dtd : [], dd = c.querySelector('.lu-day');
         ck(dtd.length ? !!dd && txt(dd) === `Day to day, in the lineup: ${dtd.map(x => x.name).join(', ')}` : !dd, `Lineups, ${code}: its day to day by name (${dd ? txt(dd) : 'none'})`);
       });
-      const src = md.querySelector('.lu-src'), srcW = `${g.pm.inj ? `Injury report of ${gpDateClockS(g.pm.inj)}` : 'No injury report applied'} · the ${g.by === 'players' ? "player model's" : "team Elo's"} call.`;
+      const src = md.querySelector('.lu-src'), srcW = `${g.pm.inj ? `Injury report of ${gpDateClockS(g.pm.inj)}` : 'No injury report applied'} · the ${g.xv ? "game model's" : g.by === 'players' ? "player model's" : "team Elo's"} call.`;
       ck(!!src && txt(src) === srcW && !md.querySelector('button:not(#gsClose)'), `Lineups: its foot names the injury report the lineup stands on and whose call it is; no button in it but Close ("${srcW}": "${src ? txt(src) : ''}")`);
     }
     close();
@@ -6196,8 +6207,8 @@ async function theLook() {
    tab). On the state, on a copy with no final, and on a copy of one month planting an unlined final, a game whose two ratings part, a
    level price, a model's own call over its backtest, a final with neither, a total and a puck line that push, a band with no game, a
    chance that rounds up into a band and an away pick at pHome 0.455 */
-const PK_S = [['joker', 'The Joker'], ['elom', 'ELO Model'], ['call', 'The call'], ['dk', 'DraftKings']];
-const PK_MK = { alpha: 'alpha', joker: 'joker', elom: 'elo' };
+const PK_S = [['call', 'The call'], ['dk', 'DraftKings']];
+const PK_MK = {};
 /* one of the NFL's three on a game: the call frozen with the game's own (`models`), else, with none, the state's backtest of it */
 function sPkModel(g, id, St) {
   const k = PK_MK[id], isO = x => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -6616,44 +6627,34 @@ async function holdPickem(St, ms, tag, opts = {}) {
   holdRequests(w, `THE PICK'EM RECORD (${tag})`);
   w.close();
 }
-/* ---------- THE PICK'EM MODELS (nhl v20, tools/models.js) ----------
-   The NFL hub's three on the state: its `models` the constants' sha, fit and walk-forward table of data/models.json; its backtest the
-   finals data/models_backtest.json holds less any carrying its own frozen call; every game to come called this run carrying the three
-   with that sha, the ELO Model the Joker moved by the player model's gap (home ice out) by the registered beta, Alpha's chance the
-   logistic of its margin; and, on the data the run stood on (players.json the state's own), every call made again by tools/models.js
-   the same to the last place. A call made before puck drop and never moved after is the frozen-call check's (CALL) */
+/* ---------- THE GAME MODEL (nhl v38, tools/models.js; THE PICK'EM MODELS of nhl v20 to v37 before it) ----------
+   The site's game model on the state: its `models` the constants' sha, fit and walk-forward table of data/models.json, nothing else
+   (no Joker, ELO Model or Alpha, no backtest); every game called this run carrying the model's chance with that sha, the call's chance
+   its, and every call made again by tools/models.js the same to the last place; every final of the season carrying the model's chance
+   as its own (`xv`), so the record is one model's throughout. A call made before puck drop and never moved after is the frozen-call
+   check's (CALL), which also holds a final from before the model, called by it once, to the model's own replay */
 function modelsChecks() {
-  console.log("THE PICK'EM MODELS");
+  console.log('THE GAME MODEL');
   const f = path.join(DATA, 'models.json');
   if (!fs.existsSync(f)) { chk(!S.models, `no data/models.json and no models in the state (${JSON.stringify(S.models).slice(0, 60)})`); console.log('  no data/models.json: its checks skipped'); return; }
   const M = readJSON(f), Mo = require('./models');
   if (S.models === undefined) { chk(!(PREV && PREV.models), 'the models are in every state after the first that carried them'); console.log('  the state predates the models: their checks skipped'); return; }
-  chk(!!S.models && S.models.v === M.v && S.models.beta === M.elo.beta && JSON.stringify(S.models.report) === JSON.stringify(M.report) && JSON.stringify(S.models.fitted) === JSON.stringify(M.fitted), `the state's models are data/models.json's (${S.models && S.models.v}, ${M.v})`);
-  const bf = path.join(DATA, 'models_backtest.json'), B = fs.existsSync(bf) ? readJSON(bf) : null;
-  const wantBt = B ? Object.fromEntries(Object.entries(B.games).filter(([id]) => S.games.some(g => g.id === id && !g.models))) : {};
-  chk(!!S.models && JSON.stringify((S.models.backtest || {}).games || {}) === JSON.stringify(wantBt) && (S.models.backtest || {}).made === (B ? B.made : null), `the state's backtest is data/models_backtest.json's finals with no call of their own (${Object.keys(wantBt).length})`);
-  const pubMin = Math.floor(PUB / 60000), hfa = S.players && S.players.params ? S.players.params.hfa : M.elo.hfa;
+  chk(!!S.models && S.models.v === M.v && !!M.x && JSON.stringify(S.models.report) === JSON.stringify(M.report) && JSON.stringify(S.models.fitted) === JSON.stringify(M.fitted) && JSON.stringify(Object.keys(S.models)) === JSON.stringify(['v', 'fitted', 'report']), `the state's model is data/models.json's, and nothing else (${S.models && S.models.v}, ${M.v}; ${Object.keys(S.models || {}).join(', ')})`);
+  if (!M.x) { console.log('  data/models.json predates the game model: its checks skipped'); return; }
+  const pubMin = Math.floor(PUB / 60000);
   const called = S.games.filter(g => g.state === 'pre' && g.frozen && Math.floor(Date.parse(g.frozen) / 60000) === pubMin && !sStarted(g, PUB));
-  const bad = [];
-  for (const g of called) {
-    const c = g.models;
-    if (!c || c.v !== M.v || !(c.alpha && c.alpha.pHome > 0 && c.alpha.pHome < 1) || !(c.joker && c.joker.pHome > 0 && c.joker.pHome < 1)) { bad.push(`${g.id}: ${String(JSON.stringify(c)).slice(0, 80)}`); continue; }
-    if (Math.abs(c.alpha.pHome - 1 / (1 + Math.exp(-M.alpha.k * c.alpha.mu))) > 0.003) bad.push(`${g.id}: Alpha ${c.alpha.pHome} is not the logistic of its margin ${c.alpha.mu}`);
-    if (!!g.pm !== !!c.elo) bad.push(`${g.id}: an ELO Model ${c.elo ? 'with no player model view' : 'missing beside the player model view'}`);
-    if (c.elo) {
-      const m = +(g.pm.mu - (g.neutral ? 0 : hfa)).toFixed(2), want = +Mo.eloP(M.elo.beta, c.joker.pHome, m).toFixed(4);
-      if (c.elo.m !== m || c.elo.pHome !== want) bad.push(`${g.id}: ELO Model ${c.elo.pHome} on ${c.elo.m}, want ${want} on ${m}`);
-    }
-  }
-  chk(!bad.length, `every game called this run carries Alpha, the Joker and the ELO Model, the ELO Model the Joker moved by the player model's gap (${called.length} games; ${bad.slice(0, 3).join(' | ')})`);
-  /* made again on the data the run stood on: only where players.json is the one the state was built on */
-  const PJf = path.join(DATA, 'players.json'), PJ = fs.existsSync(PJf) ? readJSON(PJf) : null;
-  if (PJ && S.players && PJ.generated === S.players.generated && called.length) {
-    const MD = Mo.prepare(DATA, S.season, S.games, S.model.params, PJ), diff = [];
-    for (const g of called) { const c = MD.call(g, g.line, PJ.upcoming && PJ.upcoming[g.id]); if (JSON.stringify(c) !== JSON.stringify(g.models)) diff.push(`${g.id}: ${String(JSON.stringify(g.models)).slice(0, 70)} -> ${String(JSON.stringify(c)).slice(0, 70)}`); }
+  const ok = g => !!g.models && g.models.v === M.v && !!g.models.x && g.models.x.pHome > 0 && g.models.x.pHome < 1 && g.pHome === g.models.x.pHome && g.xv === 1 && g.pick === (g.pHome >= 0.5 ? 'home' : 'away') && JSON.stringify(Object.keys(g.models)) === JSON.stringify(['v', 'x']);
+  const bad = called.filter(g => !ok(g)).map(g => `${g.id}: ${String(JSON.stringify(g.models)).slice(0, 60)} pHome ${g.pHome}`);
+  chk(!bad.length, `every game called this run carries the game model's chance as the call's own (${called.length} games; ${bad.slice(0, 3).join(' | ')})`);
+  const fin = S.pass === 'scores' ? [] : S.games.filter(g => g.state === 'final' && typeof g.hs === 'number');
+  const badF = fin.filter(g => !(g.xv === 1 && g.models && g.models.x && g.pHome === g.models.x.pHome && g.pick === (g.pHome >= 0.5 ? 'home' : 'away'))).map(g => `${g.id} ${g.date}`);
+  chk(!badF.length, `every final of the season carries the game model's chance as its call's (${fin.length} finals; ${badF.slice(0, 4).join(', ')})`);
+  if (called.length) {
+    const MD = Mo.prepare(DATA, S.season, S.games, S.model.params), diff = [];
+    for (const g of called) { const c = MD.call(g, g.line); if (JSON.stringify(c) !== JSON.stringify(g.models)) diff.push(`${g.id}: ${JSON.stringify(g.models)} -> ${JSON.stringify(c)}`); }
     chk(!diff.length, `every call made again by tools/models.js on the run's own data is the state's (${called.length} games; ${diff.slice(0, 2).join(' | ')})`);
-    console.log(`  ${called.length} games called this run, each made again the same; beta ${M.elo.beta}; ${Object.keys(wantBt).length} finals from the backtest`);
-  } else console.log(`  ${called.length} games called this run; the calls are not made again here (players.json is not the state's own, or no game was called)`);
+  }
+  console.log(`  ${called.length} games called this run, ${fin.length} finals on the model's chance (${M.v})`);
 }
 /* ---------- TEAM RANKINGS (nhl v26) ----------
    The NFL hub's Team Rankings tab in hockey's terms, where the Standings and Power Ratings were: one table of the clubs in order of the
@@ -8243,13 +8244,13 @@ async function pickemChecks() {
     const blockOf = sel => { const i = css.indexOf(sel + '{'); return i < 0 ? '' : css.slice(i + sel.length + 1, css.indexOf('}', i)); };
     const tok = (b, k) => (new RegExp(`${k}\\s*:\\s*(#[0-9A-Fa-f]{6})\\s*;`).exec(b) || [])[1] || null, low = [];
     for (const [look, b] of [['dark', blockOf(':root')], ['light', blockOf('html[data-theme="light"]')]]) {
-      for (const k of ['--m-alpha', '--m-joker', '--m-elom', '--m-call']) for (const g of ['--panel', '--panel-2']) { const c = tok(b, k), s = tok(b, g); if (!c || !s || !(crH(c, s) >= 3)) low.push(`${look} ${k} on ${g}: ${c && s ? crH(c, s).toFixed(2) : 'no token'}`); }
+      for (const k of ['--m-call']) for (const g of ['--panel', '--panel-2']) { const c = tok(b, k), s = tok(b, g); if (!c || !s || !(crH(c, s) >= 3)) low.push(`${look} ${k} on ${g}: ${c && s ? crH(c, s).toFixed(2) : 'no token'}`); }
       for (const k of ['--rv-up', '--rv-dn']) if (!tok(b, k)) low.push(`${look} ${k}: no token`);
       /* each two lines, and each line and DraftKings' ink, told apart (20 or more by CIEDE2000; the nearest today, the Joker and the call,
          about 27), and no line in the Team Elo's old ice (nhl v32) */
-      const ks = ['--m-alpha', '--m-joker', '--m-elom', '--m-call', '--ink'];
+      const ks = ['--m-call', '--ink'];
       for (let i = 0; i < ks.length; i++) for (let j = i + 1; j < ks.length; j++) { const a = tok(b, ks[i]), c = tok(b, ks[j]); if (a && c && !(de2000S(a, c) >= 20)) low.push(`${look} ${ks[i]} and ${ks[j]} ${de2000S(a, c).toFixed(1)} apart`); }
-      for (const k of ks.slice(0, 4)) if (/^#(5FD4FF|1C85B0)$/i.test(tok(b, k) || '')) low.push(`${look} ${k} is the old baseline's ice`);
+      for (const k of ks.slice(0, 1)) if (/^#(5FD4FF|1C85B0)$/i.test(tok(b, k) || '')) low.push(`${look} ${k} is the old baseline's ice`);
     }
     chk(!low.length, `the chart's four line colours and the grid's two shades are tokens in both looks, each line 3:1 or more on a card and 20 or more from each other and the ink (${low.slice(0, 4).join('; ') || 'all'})`);
     chk(!/--m-base/.test(css) && !/\.lgd\.dash/.test(css) && !/Team Elo/.test(HTML.slice(HTML.indexOf('const PK_MODELS'), HTML.indexOf('const PK_KEY'))), "no Team Elo's colour, dashed swatch or entry left in the page's CSS or its Pick'em models"); }
@@ -8289,12 +8290,6 @@ async function pickemChecks() {
       f[0].line = null; for (const k of ['mlPick', 'plPick', 'ouPick']) delete f[0][k];
       f[1].by = 'players'; f[1].elo = Object.assign({}, f[1].elo || {}, { pHome: f[1].pick === 'home' ? 0.41 : 0.59 });
       f[2].line = Object.assign({ total: null, homeLine: null }, f[2].line || {}, { homeML: -110, awayML: -110 });
-      const was3 = ['alpha', 'joker', 'elom'].map(id => sPkPick(f[3], id, C));
-      f[3].models = { v: 'planted', alpha: { pHome: was3[0] === 'home' ? 0.3 : 0.7, mu: 0 }, joker: { pHome: was3[1] === 'home' ? 0.3 : 0.7 }, elo: { pHome: was3[2] === 'home' ? 0.3 : 0.7, m: 0 } };
-      C.models = C.models || {}; C.models.backtest = C.models.backtest || {}; C.models.backtest.games = C.models.backtest.games || {};
-      C.models.backtest.games[f[3].id] = { alpha: { pHome: was3[0] === 'home' ? 0.7 : 0.3, mu: 0 }, joker: { pHome: was3[1] === 'home' ? 0.7 : 0.3 }, elo: { pHome: was3[2] === 'home' ? 0.7 : 0.3, m: 0 } };
-      delete f[4].models; delete C.models.backtest.games[f[4].id];
-      delete f[8].models; C.models.backtest.games[f[8].id] = { alpha: { pHome: 0.7, mu: 0.3 }, joker: { pHome: 0.3 }, elo: { pHome: 0.7, m: 0.2 } };
       f[5].line = Object.assign({ homeML: -120, awayML: 100, homeLine: null }, f[5].line || {}, { total: f[5].hs + f[5].as }); f[5].ouPick = 'over';
       f[6].line = Object.assign({ homeML: -120, awayML: 100, total: null }, f[6].line || {}, { homeLine: f[6].as - f[6].hs }); f[6].plPick = 'home';
       for (const g of C.games) if (g.state === 'final' && sPkConf(g) >= 65) g.pHome = g.pick === 'home' || (g.pick !== 'away' && g.pHome >= 0.5) ? 0.62 : 0.38;
@@ -8304,10 +8299,9 @@ async function pickemChecks() {
       C.record = sPkRecord(C);
       const D = sPkData(C), Bb = sPkBands(C);
       const eloSide = g => g.elo && typeof g.elo.pHome === 'number' ? (g.elo.pHome >= 0.5 ? 'home' : 'away') : null;
-      chk(sPkPick(f[0], 'dk', C) === null && eloSide(f[1]) !== sPkPick(f[1], 'call', C) && sPkPick(f[2], 'dk', C) === 'home' && ['alpha', 'joker', 'elom'].every((id, i) => sPkPick(f[3], id, C) !== was3[i] && !sPkModel(f[3], id, C).bt && !sPkPick(f[4], id, C) && sPkModel(f[8], id, C).bt)
-        && sPkPick(f[8], 'alpha', C) === 'home' && sPkPick(f[8], 'joker', C) === 'away'
+      chk(sPkPick(f[0], 'dk', C) === null && eloSide(f[1]) !== sPkPick(f[1], 'call', C) && sPkPick(f[2], 'dk', C) === 'home'
         && C.record.ou.p >= 1 && C.record.pl.p >= 1 && Bb.high.w + Bb.high.l === 0 && Bb.low.w + Bb.low.l >= 2 && sPkConf(f[7]) === 55 && sPkConf(f[4]) === 55 && f[4].pick === 'away' && D.fin.length >= 9 && D.fin.every(g => moOf(g) === M) && Object.keys(C.record.byMonth).length === new Set(D.fin.map(g => g.type === 3 ? 'playoffs' : M)).size,
-        `copy B plants one month of finals (${M}) with an unlined final, the two ratings parting, a level price, a model's own call over a backtest of the same game, a final with neither, one called by its backtest alone, two pushes, no HIGH pick, a 54.51% pick and an away pick at pHome 0.455, both LOW 55%`);
+        `copy B plants one month of finals (${M}) with an unlined final, the two ratings parting, a level price, two pushes, no HIGH pick, a 54.51% pick and an away pick at pHome 0.455, both LOW 55%`);
       console.log(`  copy B: ${D.fin.length} finals in ${M}; the record ${sPkRecStr(C.record).slice(0, 110)}`);
       /* copy B on a visitor's clock in Los Angeles (the second review of nhl v30: days and weeks named from a date read at midnight UTC and
          written on the visitor's clock, the day before for any American visitor, passed on this machine's UTC, as on GitHub's runners).
@@ -8714,7 +8708,7 @@ async function main() {
      and never passes: the gate is the whole run */
   const ONLY = process.env.NHL_SMOKE_ONLY ? process.env.NHL_SMOKE_ONLY.split(',').map(x => x.trim()).filter(Boolean) : null;
   const SECTIONS = [['list', 'THE GAMES LIST', gamesListChecks], ['page', "THE GAME'S PAGE", gamePageChecks], ['look', 'THE LOOK', theLook], ['builder', 'THE PARLAY BUILDER', parlayBuilder], ['edges', "THE PARLAY BUILDER's edges", parlayEdges], ['suggest', "THE SUGGESTED PARLAYS' RECORD", suggestRecord],
-    ['x', 'X PARLAYS AND THE X BET LOG', xParlaysChecks], ['models', "THE PICK'EM MODELS", async () => modelsChecks()], ['theme', 'THE LOOK: LIGHT AND DARK', lightDarkChecks], ['teams', 'TEAM RANKINGS', teamRankingsChecks], ['elo', 'ELO RATINGS', eloRatingsChecks], ['pickem', "THE PICK'EM RECORD", pickemChecks], ['odds', 'REFRESH ODDS', refreshOddsChecks],
+    ['x', 'X PARLAYS AND THE X BET LOG', xParlaysChecks], ['models', 'THE GAME MODEL', async () => modelsChecks()], ['theme', 'THE LOOK: LIGHT AND DARK', lightDarkChecks], ['teams', 'TEAM RANKINGS', teamRankingsChecks], ['elo', 'ELO RATINGS', eloRatingsChecks], ['pickem', "THE PICK'EM RECORD", pickemChecks], ['odds', 'REFRESH ODDS', refreshOddsChecks],
     ['props', 'PLAYER PROPS', playerPropsChecks], ['job', "THE JOB'S PLAYER LINES", jobLinesChecks], ['sgp', 'SAME-GAME PARLAYS AND PLAYER LEGS', sameGameChecks],
     ['mismatches', 'THE MISMATCHES', mismatchesChecks]];
   /* a page that breaks a section's steps (a button missing, a leg not where it should be) fails it, never ends the smoke unheard */

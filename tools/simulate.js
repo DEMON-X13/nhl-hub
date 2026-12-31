@@ -143,7 +143,7 @@ function smokesDone() {
 function dataDir(name, from = REAL_DATA) {
   const d = mkdir(name);
   /* the props model's constants (source), its ledger and the record of closing props come too, so props.js plays its part */
-  for (const f of ['history.json', 'model.json', 'teams.json', 'players.json', 'props_model.json', 'props_ledger.json', 'props.json', 'corr.json', 'suggest_ledger.json', 'models.json', 'models_backtest.json', 'xparlays.json', 'xbets.json'].concat(fs.readdirSync(from).filter(f => /^(season_\d{4}\.json|props_\d{4}\.jsonl)$/.test(f)))) if (fs.existsSync(path.join(from, f))) fs.copyFileSync(path.join(from, f), path.join(d, f));
+  for (const f of ['history.json', 'model.json', 'teams.json', 'players.json', 'props_model.json', 'props_ledger.json', 'props.json', 'corr.json', 'suggest_ledger.json', 'models.json', 'xparlays.json', 'xbets.json'].concat(fs.readdirSync(from).filter(f => /^(season_\d{4}\.json|props_\d{4}\.jsonl)$/.test(f)))) if (fs.existsSync(path.join(from, f))) fs.copyFileSync(path.join(from, f), path.join(d, f));
   /* this season's box scores from the folder copied (B's has last night's final boxed, which its props ledger graded), and a
      finished season's where a final of it has no box line yet */
   for (const f of fs.readdirSync(REAL_DATA).filter(f => /^box_\d+\.jsonl$/.test(f))) {
@@ -488,14 +488,15 @@ function partB() {
   const st = readJSON(path.join(B, 'starters.json'));
   const SB = readJSON(STB);
   chk(SB.pass === undefined, 'the state the job leaves is the second pass\'s');
-  /* the pick'em models (tools/models.js, nhl v20): every game to come the second pass called carries Alpha and the Joker, and the ELO Model
-     wherever the player model lined it up; none of the first pass's copies made one */
+  /* the game model (tools/models.js, nhl v38): every game to come the second pass called carries its chance as the call's, and
+     every final of the season is on it */
   const toComeB = SB.games.filter(g => g.state === 'pre' && Date.parse(g.start) > Date.parse(NOW));
   /* in the summer, between rounds and on the morning of the last game listed there is none: said, and held only where the published
      state had a game to come besides those this run turns final or postpones */
   const shouldCome = toCome.filter(g => !(pp && g.id === pp.id));
-  if (!toComeB.length && !shouldCome.length) console.log("  no game to come in B: the pick'em models check is skipped");
-  else if (fs.existsSync(path.join(REAL_DATA, 'models.json'))) chk(toComeB.length > 0 && toComeB.every(g => g.models && g.models.alpha && g.models.joker && !!g.pm === !!g.models.elo), `every game to come carries the pick'em models, the ELO Model beside each player model view (${toComeB.filter(g => g.models).length} of ${toComeB.length})`);
+  if (!toComeB.length && !shouldCome.length) console.log("  no game to come in B: the game model's check is skipped");
+  else if (fs.existsSync(path.join(REAL_DATA, 'models.json'))) chk(toComeB.length > 0 && toComeB.every(g => g.models && g.models.x && g.xv === 1 && g.pHome === g.models.x.pHome), `every game to come carries the game model's chance as the call's (${toComeB.filter(g => g.models).length} of ${toComeB.length})`);
+  if (fs.existsSync(path.join(REAL_DATA, 'models.json'))) { const finB = SB.games.filter(g => g.state === 'final'); chk(finB.every(g => g.xv === 1 && g.models && g.models.x && g.pHome === g.models.x.pHome), `every final of the season is on the game model's chance (${finB.filter(g => g.xv === 1).length} of ${finB.length})`); }
   const pre = SB.games.filter(g => g.state === 'pre' && Date.parse(g.start) > Date.parse(NOW) && g.pm);
   const goalieOn = (g, c) => g.pm[g.home === c ? 'home' : 'away'].goalie;
   if (g1) {

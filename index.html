@@ -30,7 +30,7 @@
   /* the Pick'em chart's four lines (nhl v30; the Team Elo's ice line went in nhl v32): the NFL's green, red and orange for its three,
      a violet for the call; each 3:1 or more on a card, and any two apart for red-green colour-blind eyes too (worked out, never judged
      by eye); the week grid's green over .500 and red under are the NFL's own two, one value in both looks */
-  --m-alpha:#5AF485; --m-joker:#FF6B8A; --m-elom:#F2A33A; --m-call:#B082F7;
+  --m-call:#B082F7;
   --rv-up:#1B7A4E; --rv-dn:#C0392B;
   --r-lg:18px; --r-md:14px; --r-sm:11px;
   --sh-xs:none; --sh-sm:none; --sh-md:0 18px 40px -24px rgba(0,0,0,.6);
@@ -57,7 +57,7 @@ html[data-theme="light"]{
   --miss:#AA1F42; --miss-soft:rgba(214,40,80,.11); --rose:#D42A54;
   --away:#2F5E9E; --home:#146638;
   --on-fill:#FFFFFF;
-  --m-alpha:#2A5E1E; --m-joker:#C1195C; --m-elom:#C57216; --m-call:#7446B8;
+  --m-call:#7446B8;
   --rv-up:#1B7A4E; --rv-dn:#C0392B;
   --sh-md:0 18px 40px -24px rgba(30,34,48,.35);
   --ring:0 0 0 3px rgba(8,95,134,.75);
@@ -1446,7 +1446,7 @@ ul.gs-mm li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;
 </div>
 <script>
 'use strict';
-const APP_BUILD = 'nhl v36 · 2026-12-19';
+const APP_BUILD = 'nhl v38 · 2026-12-31';
 const STATE_URL = 'state.json';
 const ESPN_SB = 'https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/scoreboard';
 const KEY = 'nhl_v1';
@@ -5217,10 +5217,7 @@ function restOf(g, club) {
    The Team Elo's own pick (the club ratings alone) went in nhl v32, as on the Pick'em Record: the ratings are in The clubs, never a pick */
 function gameModels(g) {
   const L = g.line, dk = L && priced(L.homeML) && priced(L.awayML) ? implied(L.homeML) / (implied(L.homeML) + implied(L.awayML)) : null;
-  /* the NFL's three as the Pick'em Record reads them (pkCall): the call frozen with the game's own, else, for a final from before the
-     models existed, its backtest, which the row says */
-  const ph = id => { const x = pkCall(g, id); return x && typeof x.c.pHome === 'number' ? [x.c.pHome, x.bt] : [null, false]; };
-  return [['The call', g.pHome], ['The Joker', ...ph('joker')], ['ELO Model', ...ph('elom')], ['DraftKings', dk]].filter(r => typeof r[1] === 'number' && isFinite(r[1]));
+  return [['The call', g.pHome], ['DraftKings', dk]].filter(r => typeof r[1] === 'number' && isFinite(r[1]));
 }
 /* Matchup: each club's attack against the other's defence and goalie, by the player model's own parts (goals a game against an
    average club: the club's offence; its defence and this game's goalie), each ranked among the clubs, the gap between them tagged;
@@ -5289,7 +5286,7 @@ function lineupsBody(g) {
       ${outs.length ? `<span class="gs-lab">Out</span><ul class="lu-out">${outs.map(o => `<li><span><span class="nw">${esc(o.name)}</span> <span class="lu-st nw">${esc(o.status || 'Out')}</span></span><span class="v">${typeof o.cost === 'number' ? luV(o.cost).t : '–'}</span></li>`).join('')}</ul>` : ''}
       ${dtd.length ? `<p class="lu-dtd lu-day">Day to day, in the lineup: ${dtd.map(o => `<b class="nw">${esc(o.name)}</b>`).join(', ')}</p>` : ''}</div>`;
   };
-  return `<div class="lu-two">${club('away')}${club('home')}</div><p class="gs-note lu-src">${g.pm.inj ? `Injury report of ${esc(dateClock(g.pm.inj))}` : 'No injury report applied'} · the ${g.by === 'players' ? "player model's" : "team Elo's"} call.</p>`;
+  return `<div class="lu-two">${club('away')}${club('home')}</div><p class="gs-note lu-src">${g.pm.inj ? `Injury report of ${esc(dateClock(g.pm.inj))}` : 'No injury report applied'} · the ${g.xv ? "game model's" : g.by === 'players' ? "player model's" : "team Elo's"} call.</p>`;
 }
 /* Team Stats: the season's numbers side by side, the NFL's bars (the pair split on a bar in the two clubs' colours, the better
    marked and counted) on what the state carries: [key, label, small print, the number, lower is better, signed, a percentage] */
@@ -5411,9 +5408,7 @@ function ppAdd(key) {
    "Week by week"; and "Bets record", what the Record tab showed (the state's `record`: the season and each month, straight up and
    the sides the call took). #record and a stored `record` tab open it */
 const PK_MODELS = [
-  { id: 'joker', key: 'joker', name: 'The Joker', sub: "boosted trees on the market and every pre-game number, as the NFL hub's Joker", c: 'var(--m-joker)' },
-  { id: 'elom', key: 'elo', name: 'ELO Model', sub: "the player ratings on the Joker's baseline, as the NFL hub's ELO Model", c: 'var(--m-elom)' },
-  { id: 'call', name: 'The call', sub: "the site's own pick: the player ratings, blended with the club Elo", c: 'var(--m-call)' },
+  { id: 'call', name: 'The call', sub: "the site's own pick: the game model, the market with shot volume, luck and the schedule", c: 'var(--m-call)' },
 ];
 const PK_KEY = Object.fromEntries(PK_MODELS.filter(m => m.key).map(m => [m.id, m.key]));
 /* one of the NFL's three on a game: the call frozen with the game's own, else its backtest (a final before the models existed) */

@@ -60,6 +60,8 @@ seasons only) are source: they change only with a deliberate pull or refit, comm
 scores, never by hand: `node tools/corr.js --check` measures it again and fails unless the file is exactly what it
 measures) is source too; a refit of `players.js` or of the props model moves the chances it stands on, so it is
 measured again then and committed with the refit.
+`data/props_adj.json` (the props model's adjustments, written by `node tools/props_adj.js fit` on the finished seasons only: under
+The props model's adjustments) is source too.
 `data/lines.json` (each final of 2022-23 to 2025-26 with its closing line, pulled once by `node tools/lines.js` from ESPN's odds
 archive, and again on 11 November 2026: under The pick'em models), `data/models.json` (the game model's weights and walk-forward table, written by `node tools/models.js fit` on the
 finished seasons only: under The game model) is source too: a refit or a pull again is deliberate
@@ -98,6 +100,7 @@ node tools/corr.js --check    # the same-game table measured again (about 40 sec
 node tools/corr.js            # only after a refit of players.js or the props model: measure, validate, write data/corr.json (about 6 minutes)
 node tools/props_check.js     # the ledger against the last commit's, the record and the box scores (the smoke runs it too); "props check: 0 failures"
 node tools/props.js fit       # only for a deliberate change to the props model: constants, walk-forward and market test -> data/props_model.json (about 15 minutes)
+node tools/props_adj.js fit   # only for a deliberate change to the props model's adjustments (power play, usage and opponent, game line, saves) -> data/props_adj.json (seconds)
 node tools/props.js --backfill   # once: every final ESPN still serves closing props for (from 16 April 2026) into the record
 node tools/fetch_box.js --refill # once after a change to the box columns: every stored line in the old shape read again (about 6 minutes)
 node tools/fetch_box.js --starters # once: every stored game in which a side used two goalies read again for its plays, the starter marked (under a minute)
@@ -2073,6 +2076,33 @@ and player legs), at DraftKings' price as read.
   smoke's THE PROPS MODEL (the box files' starter marks among it) and the simulation (the props step in the job's order,
   last night's final recorded once, the starter read from ESPN's plays by their sequence, `sources.js` on failed reads)
   hold the rest.
+
+### The props model's adjustments
+
+The owner's call of 31 December 2026, after the props research of that day ("no trials. full send it"): three corrections laid over
+every projection the props model makes, in `tools/props_adj.js`, each a multiplier `mu * exp(w . x)` fitted by Newton's method on the
+props model's walk-forward means of 2023-24 to the last finished season (`data/props_adj.json`, source, with this season scored out
+of sample; nothing fitted on the season in play):
+
+- **Power play** (points, goals, assists, shots): his share of his ice on the power play, recent (half-life 5 games) less long run
+  (60), the long run, and his share of his club's power-play time, recent less long run.
+- **Usage and the opponent** (shots, blocked shots): his last 3 games' ice over his last 8, and what the opponent allows a game of the
+  stat to his position against the league; for shots also home ice and both clubs' back-to-backs.
+- **The game line** (shots, saves): DraftKings' total and moneyline split into each side's goals by a fitted share; shots take it
+  beside players.js's expected goals (none with no line), a goalie's saves the opponent's (players.js's where there is no line), and
+  the saves' level and sd are refitted (one sd, `props.params.svSd`; the props model said about 0.8 saves a start too many).
+
+The research (thread "Improve NHL player prop projections"; scripts in the project's research/props folder): three ideas tried on 70%
+of games and the survivors scored once on a sealed 30%, every stat better in every season walk-forward; on this season out of sample
+the log-likelihood rose on every stat (saves the most), and on DraftKings' closing lines the log loss went from 0.6454 to 0.6441
+against DraftKings' 0.6440: level with the market, not an edge. Tried and dropped: the opponent's penalties, a short-window shot rate,
+the game line for goals, assists and points.
+
+`props.js` applies it after its numbers (Blood's or the JavaScript's), so the Blood check of those numbers is untouched and **the
+adjustment is JavaScript alone** (no Blood port: it reads only the box files and the state); `NHL_PROPS_ADJ=off` leaves it out. The
+shadow ledger keeps the props model it registered (decided FAIL on 13 November 2026, so it makes no new calls) and never sees the
+adjustment. `test_props.js`'s part D holds the file's sha, the out-of-sample gains, the ledger the same with and without, and every
+adjusted projection a whole distribution of its mean.
 
 ### The Mismatches
 

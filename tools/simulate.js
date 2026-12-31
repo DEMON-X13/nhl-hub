@@ -1241,7 +1241,9 @@ function partD(B, C) {
   const off = E.TEAMS.map(t => Math.abs(Dn.teams[t].rating - (1500 + (C.C3.teams[t].rating - 1500) * carry))).sort((a, b) => b - a)[0];
   chk(off < 0.2, `each club starts the new season at its finished-season rating carried ${carry} of the way (largest gap ${off.toFixed(2)})`);
   smokeLater({ NHL_STATE: STATE, NHL_DATA: DD, NHL_PREV_STATE: 'none' }, 'smoke.js before the schedule is out', sm => chk(sm.status === 0 && / 0 failures/.test(sm.out), 'smoke with no games: ' + sm.out.trim().split('\n').filter(l => /checks|FAIL/.test(l)).slice(0, 6).join(' | ')));
-  const pl = run('players.js', [], { NHL_DATA: DD, NHL_STATE: STATE, NHL_TODAY: aug }, 'players.js in August');
+  /* the JavaScript's run (NHL_BLOOD off): the check reads its log, and Blood's prints another (the scheduled runs, which build Blood
+     and do not check it, failed here from 30 December 2026); the push runs hold Blood's players.json to the JavaScript's byte for byte */
+  const pl = run('players.js', [], { NHL_DATA: DD, NHL_STATE: STATE, NHL_TODAY: aug, NHL_BLOOD: '' }, 'players.js in August');
   /* the newest season with a box score: the finished one in season, but from the August rollover to the new season's first final
      boxed, the one before it (the job's step that boxes it runs after this simulation) */
   const boxedSeasons = fs.readdirSync(DD).filter(f => /^box_\d{4}\.jsonl$/.test(f) && /\S/.test(fs.readFileSync(path.join(DD, f), 'utf8'))).map(f => +f.slice(4, 8));

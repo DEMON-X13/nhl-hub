@@ -31,6 +31,7 @@
      a violet for the call; each 3:1 or more on a card, and any two apart for red-green colour-blind eyes too (worked out, never judged
      by eye); the week grid's green over .500 and red under are the NFL's own two, one value in both looks */
   --m-call:#B082F7;
+  --m-mx:#F0913A;
   --rv-up:#1B7A4E; --rv-dn:#C0392B;
   --r-lg:18px; --r-md:14px; --r-sm:11px;
   --sh-xs:none; --sh-sm:none; --sh-md:0 18px 40px -24px rgba(0,0,0,.6);
@@ -58,6 +59,7 @@ html[data-theme="light"]{
   --away:#2F5E9E; --home:#146638;
   --on-fill:#FFFFFF;
   --m-call:#7446B8;
+  --m-mx:#A85400;
   --rv-up:#1B7A4E; --rv-dn:#C0392B;
   --sh-md:0 18px 40px -24px rgba(30,34,48,.35);
   --ring:0 0 0 3px rgba(8,95,134,.75);
@@ -1446,7 +1448,7 @@ ul.gs-mm li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;
 </div>
 <script>
 'use strict';
-const APP_BUILD = 'nhl v42 · 2026-12-31';
+const APP_BUILD = 'nhl v43 · 2026-12-31';
 const STATE_URL = 'state.json';
 const ESPN_SB = 'https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/scoreboard';
 const KEY = 'nhl_v1';
@@ -5412,6 +5414,7 @@ function ppAdd(key) {
    the sides the call took). #record and a stored `record` tab open it */
 const PK_MODELS = [
   { id: 'call', name: 'The call', sub: "the site's own pick: the game model, the market with shot volume, luck and the schedule", c: 'var(--m-call)' },
+  { id: 'mx', key: 'mx', name: 'Model X', sub: 'no market in it: the club ratings with goals saved above expected, save percentage, 5-on-5 goal differential, expected goals, special teams and shot attempts share (MoneyPuck); compared here only, it makes no pick of the site\'s', c: 'var(--m-mx)' },
 ];
 const PK_KEY = Object.fromEntries(PK_MODELS.filter(m => m.key).map(m => [m.id, m.key]));
 /* one of the NFL's three on a game: the call frozen with the game's own, else its backtest (a final before the models existed) */

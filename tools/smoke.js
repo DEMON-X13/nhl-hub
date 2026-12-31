@@ -390,10 +390,11 @@ function reality() {
           `the call on ${g.id} (${g.away}@${g.home} ${g.date}), from before the game model, called by it once: only its chance, pick and moneyline moved, to the model's own replay (${moved.join(', ')}; ${JSON.stringify(g.models)} against ${JSON.stringify(want)})`);
         continue;
       }
-      /* nhl v43: a final from before Model X gains its chance once (`models.mx`), the model's own replay worked again, and nothing else moves */
-      if (g.state === 'final' && moved.length === 1 && moved[0] === 'models' && p.models && !p.models.mx && g.models && g.models.mx) {
-        const XM = xPast(), want = XM && XM.past(g.id), rest = Object.assign({}, g.models); delete rest.mx;
-        chk(!!want && JSON.stringify(rest) === JSON.stringify(p.models) && JSON.stringify(g.models.mx) === JSON.stringify(want.mx),
+      /* nhl v43: a final from before Model X, or before its latest refit (another sha), gains its chance once (`models.mx`), the model's own
+         replay worked again, and nothing else moves */
+      if (g.state === 'final' && moved.length === 1 && moved[0] === 'models' && p.models && g.models && g.models.mx && (!p.models.mx || p.models.mx.v !== g.models.mx.v)) {
+        const XM = xPast(), want = XM && XM.past(g.id), rest = Object.assign({}, g.models), was = Object.assign({}, p.models); delete rest.mx; delete was.mx;
+        chk(!!want && JSON.stringify(rest) === JSON.stringify(was) && JSON.stringify(g.models.mx) === JSON.stringify(want.mx),
           `the call on ${g.id} (${g.away}@${g.home} ${g.date}), from before Model X, given its chance once: the model's own replay, nothing else moved (${JSON.stringify(g.models.mx)} against ${JSON.stringify(want && want.mx)})`);
         continue;
       }

@@ -524,9 +524,9 @@ async function main() {
     else if (replayed[g.id]) { const v = replayed[g.id]; call = callOf({ pHome: v.pHome, diff: v.diff, rh: v.rh, ra: v.ra, xt: v.xt, frozen: null }, null); }
     else { const v = m.predict(g); call = callOf({ pHome: v.pHome, diff: v.diff, rh: v.rh, ra: v.ra, xt: rates.total(g.home, g.away), frozen: null }, null); }
     if (MD && !call.xv && g.state === 'final' && g.hs !== null) { const x = MD.past(g.id); if (x) { call = xCall(call, x); recalled++; } }
-    /* Model X (nhl v43), compared on the Pick'em Record only: a final called before it existed gains its chance once, from the
-       model's own replay (what was known before the puck drop), and nothing else of the call moves */
-    else if (MD && MD.M.mx && call.xv && call.models && !call.models.mx && g.state === 'final' && g.hs !== null) { const x = MD.past(g.id); if (x && x.mx) { call.models = Object.assign({}, call.models, { mx: x.mx }); mxAdded++; } }
+    /* Model X (nhl v43), compared on the Pick'em Record only: a final called before it existed, or before its latest refit (another
+       sha), gains its chance once, from the model's own replay (what was known before the puck drop), and nothing else of the call moves */
+    else if (MD && MD.M.mx && call.xv && call.models && (!call.models.mx || call.models.mx.v !== MD.M.vx) && g.state === 'final' && g.hs !== null) { const x = MD.past(g.id); if (x && x.mx) { call.models = Object.assign({}, call.models, { mx: x.mx }); mxAdded++; } }
     Object.assign(row, call);
     const line = row.line;
     if (g.state === 'final' && g.hs !== null) {

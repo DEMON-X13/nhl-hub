@@ -677,6 +677,13 @@ async function main() {
     }
   }
   if (!out) return;
+  /* 4b. the adjustments (tools/props_adj.js, 31 December 2026): power play, usage and the opponent, the game line, and the saves' level and
+     spread, laid over every projection; JavaScript alone, after the numbers Blood's check compares, and never in the ledger */
+  if (process.env.NHL_PROPS_ADJ !== 'off') {
+    const A = require('./props_adj'), W = A.read();
+    if (!W) warn('no data/props_adj.json: the projections go out unadjusted (node tools/props_adj.js fit)');
+    else log(`adjustments ${W.sha}: ${A.apply(out, S, require('./players').loadGames().games, W, dist, C)} skaters adjusted`);
+  }
   out.record = rec;
   const prevOut = fs.existsSync(OUT_F) ? readJSON(OUT_F) : null;
   /* 5. DraftKings' player lines on every game projected (today and tomorrow, Eastern), read every run from ESPN's propBets, as

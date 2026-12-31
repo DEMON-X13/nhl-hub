@@ -424,6 +424,47 @@ function partC() {
   const M2 = readJSON(path.join(D, 'props_model.json')); M2.params.sk.g.M += 1; fs.writeFileSync(path.join(D, 'props_model.json'), J(M2));
   chk(runProps(env(T3)).status === 1, 'constants that are not the ones their sha names stop the step');
 }
+
+/* ---------- D. the adjustments (tools/props_adj.js, 31 December 2026) ---------- */
+function partD() {
+  console.log('D. the adjustments over the projections, in a scratch copy');
+  const A = require('./props_adj');
+  const AF = readJSON(path.join(DATA, 'props_adj.json'));
+  chk(A.shaOf(AF.w) === AF.sha, `data/props_adj.json's weights are the ones its sha names (${AF.sha})`);
+  chk(AF.through < readJSON(path.join(ROOT, 'state.json')).season && AF.report && AF.report.season === AF.through + 1, `the weights are fitted on finished seasons only (through ${AF.through}), this season scored out of sample`);
+  const sc = AF.report.scores, bad = Object.entries(sc).filter(([, v]) => !(v.gain_x1000 > 0));
+  chk(!bad.length, `every adjusted stat beats the props model's own mean on this season out of sample (${Object.entries(sc).map(([k, v]) => k + ' ' + v.gain_x1000).join(', ')})`);
+  const D = path.join(SCRATCH, 'data-adj'); fs.mkdirSync(D);
+  for (const f of fs.readdirSync(DATA)) if (/^(box_\d+\.jsonl|props_\d+\.jsonl|props_model\.json|props_adj\.json|players\.json|history\.json|model\.json|teams\.json|injuries\.json|starters\.json|season_\d+\.json)$/.test(f)) fs.copyFileSync(path.join(DATA, f), path.join(D, f));
+  const ST = path.join(SCRATCH, 'state-adj.json'), S0 = readJSON(path.join(ROOT, 'state.json')); fs.writeFileSync(ST, J(S0));
+  const FX = path.join(SCRATCH, 'fx-d'); fs.mkdirSync(FX);
+  const pub = Date.parse(S0.published), NOW = new Date(pub + 60000).toISOString().slice(0, 16) + 'Z';
+  const env = extra => Object.assign({ NHL_DATA: D, NHL_STATE: ST, NHL_NOW: NOW, NHL_TODAY: E.etDate(NOW), NHL_FIXTURES: FX }, extra || {});
+  const LF = path.join(D, 'props_ledger.json'), OF = path.join(D, 'props.json');
+  const r0 = runProps(env({ NHL_PROPS_ADJ: 'off' })); const L0 = fs.existsSync(LF) ? fs.readFileSync(LF, 'utf8') : null, O0 = fs.existsSync(OF) ? readJSON(OF) : null;
+  if (fs.existsSync(LF)) fs.unlinkSync(LF); if (fs.existsSync(OF)) fs.unlinkSync(OF);
+  const r1 = runProps(env()); const L1 = fs.existsSync(LF) ? fs.readFileSync(LF, 'utf8') : null, O1 = fs.existsSync(OF) ? readJSON(OF) : null;
+  chk(r0.status === 0 && r1.status === 0 && /adjustments [0-9a-f]{12}: \d+ skaters adjusted/.test(r1.out), 'the job\'s step runs with and without the adjustments, and says it adjusted');
+  if (!O0 || !O1 || !Object.keys(O1.games).length) { console.log('  no game projected: the rest of D is skipped'); return; }
+  const strip = L => L && J(Object.assign(JSON.parse(L), { run_at: null }));
+  chk(strip(L0) === strip(L1), 'the ledger is the same with or without them: the registered record keeps the props model it registered');
+  const C = readJSON(path.join(D, 'props_model.json')).params, wrong = []; let moved = 0, n = 0, worst = 0;
+  chk(J(O1.adj) === J({ sha: AF.sha, fitted: AF.fitted, through: AF.through }) && O1.params.svSd === AF.w.sv.sd, `props.json names the adjustments and the saves' refitted sd (${J(O1.adj)}, ${O1.params.svSd})`);
+  for (const [id, row] of Object.entries(O1.games)) for (const side of ['homeP', 'awayP']) {
+    const b = O0.games[id] && O0.games[id][side]; if (!b) { wrong.push(id + ' not in the unadjusted run'); continue; }
+    if (J(row[side].skaters.map(p => p.id).sort()) !== J(b.skaters.map(p => p.id).sort())) wrong.push(`${id} ${side}: other skaters`);
+    for (const p of row[side].skaters) { const q = b.skaters.find(x => x.id === p.id); if (!q) continue;
+      for (const k of P.STATS) { n++; const ratio = p[k].mu / q[k].mu; worst = Math.max(worst, Math.abs(Math.log(ratio)));
+        if (p[k].mu !== q[k].mu) moved++;
+        if (!(ratio > 0.7 && ratio < 1.4)) wrong.push(`${p.name} ${k}: ${q[k].mu} to ${p[k].mu}`);
+        if (J(p[k].d) !== J(P.dist(k, p[k].mu, C).d)) wrong.push(`${p.name} ${k}: the distribution is not its mean's`); } }
+    for (let i = 1; i < row[side].skaters.length; i++) { const x = row[side].skaters[i - 1], y = row[side].skaters[i]; if (x.pts.mu < y.pts.mu) wrong.push(`${id} ${side}: not in order of points`); }
+    const gl = row[side].goalie, gb = b.goalie;
+    if (gl) { if (gl.sv.sd !== O1.params.svSd || J(gl.sv.d) !== J(P.dist('sv', gl.sv.mu, { gk: { sd: gl.sv.sd } }).d) || gl.sv.lo !== P.dist('sv', gl.sv.mu, { gk: { sd: gl.sv.sd } }).lo) wrong.push(`${gl.name}: saves not a whole distribution at the refitted sd`);
+      if (!gb || !(gl.sv.mu / gb.sv.mu > 0.8 && gl.sv.mu / gb.sv.mu < 1.2)) wrong.push(`${gl.name}: saves ${gb && gb.sv.mu} to ${gl.sv.mu}`); }
+  }
+  chk(!wrong.length && moved > n / 2, `every projection adjusted within a third of the props model's own, its distribution its new mean's, the skaters in order of points, the goalies at the refitted sd (${moved} of ${n} means moved, the most by ${(100 * (Math.exp(worst) - 1)).toFixed(1)}%; ${wrong.slice(0, 3).join(' | ')})`);
+}
 const r3x = x => Math.round(x * 1000) / 1000;
 function mul(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 function writeAs(f, L) { P.writeLedger(L, f); }
@@ -432,6 +473,7 @@ function writeAs(f, L) { P.writeLedger(L, f); }
   await partA();
   partB();
   partC();
+  partD();
   console.log(`${checks} checks, ${fails.length} failures`);
   for (const f of fails) console.log('  FAIL ' + f);
   fs.rmSync(SCRATCH, { recursive: true, force: true });

@@ -1151,8 +1151,11 @@ pub fn players_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.
         row.push("}")
         pj.push(row)
     }
+    // `pre` (nhl v45): every boxed final's chance on the lineup known before it, the 'last' replay's, for Model X
+    let pre_j: Vec<str> = []
+    for i in 0..rl.len() { pre_j.push("[${jstr(games[i].id)},${fixed_num(rl[i].p_home, 4)}]") }
     let as_of = if games.is_empty() { "" } else { games[games.len() - 1].date.clone() }
-    let body = "{\"params\":$params_raw,\"league\":{\"shots\":${fixed_num(bx.lg.shots, 2)},\"conv\":${fixed_num(bx.lg.conv, 4)}},\"report\":$report,\"asOf\":${jstr(as_of)},\"season\":$last,\"games\":${games.len()},\"players\":{${std.text.join(pj, ",")}},\"teams\":$teams_json,\"upcoming\":$upcoming_json,\"injuries\":$inj_meta,\"starters\":$st_meta,\"generated\":"
+    let body = "{\"params\":$params_raw,\"league\":{\"shots\":${fixed_num(bx.lg.shots, 2)},\"conv\":${fixed_num(bx.lg.conv, 4)}},\"report\":$report,\"asOf\":${jstr(as_of)},\"season\":$last,\"games\":${games.len()},\"players\":{${std.text.join(pj, ",")}},\"teams\":$teams_json,\"upcoming\":$upcoming_json,\"pre\":[${std.text.join(pre_j, ",")}],\"injuries\":$inj_meta,\"starters\":$st_meta,\"generated\":"
     // the same file but for `generated`: left as it is
     let gi = prev_text.find("\"generated\":") ?? 0
     let prev_body = prev_text[0..gi + 12]

@@ -277,7 +277,7 @@ pub struct Strength { o: f64, d: f64, gk: f64 }
 pub struct View { lh: f64, la: f64, sh: f64, sa: f64, p_home: f64, p_goals: f64, mu: f64, total: f64, tie: f64 }
 pub struct Share { id: str, share: f64 }
 @derive(Copy)
-pub struct Rec { season: i64, p_home: f64, p_elo: f64, mu: f64, total: f64, margin: f64, tot: f64, win: f64 }
+pub struct Rec { season: i64, p_home: f64, p_elo: f64, lh: f64, la: f64, mu: f64, total: f64, margin: f64, tot: f64, win: f64 }
 
 pub struct Model {
     p: P
@@ -482,7 +482,7 @@ pub fn replay(p: P, lg: Lg, games: Vec<Game>, elo: Map<str, EloView>, mode: u64,
         } else {
             view = m.predict(g.neutral, m.projected_shares(g, g.home), m.projected_shares(g, g.away), goalie_of(g, g.home), goalie_of(g, g.away), ed)
         }
-        recs.push(Rec { season: g.season, p_home: view.p_home, p_elo: pe, mu: view.mu, total: view.total, margin: g.hs - g.as_, tot: g.hs + g.as_, win: if g.hs > g.as_ { 1.0 } else { 0.0 } })
+        recs.push(Rec { season: g.season, p_home: view.p_home, p_elo: pe, lh: view.lh, la: view.la, mu: view.mu, total: view.total, margin: g.hs - g.as_, tot: g.hs + g.as_, win: if g.hs > g.as_ { 1.0 } else { 0.0 } })
         let real = if mode == 1 { view } else { m.predict(g.neutral, actual_shares(g, g.home), actual_shares(g, g.away), goalie_of(g, g.home), goalie_of(g, g.away), ed) }
         m.play(g, gi, real)
     }
@@ -1153,7 +1153,7 @@ pub fn players_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.
     }
     // `pre` (nhl v45): every boxed final's chance on the lineup known before it, the 'last' replay's, for Model X
     let pre_j: Vec<str> = []
-    for i in 0..rl.len() { pre_j.push("[${jstr(games[i].id)},${fixed_num(rl[i].p_home, 4)}]") }
+    for i in 0..rl.len() { pre_j.push("[${jstr(games[i].id)},${fixed_num(rl[i].p_home, 4)},${fixed_num(rl[i].lh, 3)},${fixed_num(rl[i].la, 3)}]") }
     let as_of = if games.is_empty() { "" } else { games[games.len() - 1].date.clone() }
     let body = "{\"params\":$params_raw,\"league\":{\"shots\":${fixed_num(bx.lg.shots, 2)},\"conv\":${fixed_num(bx.lg.conv, 4)}},\"report\":$report,\"asOf\":${jstr(as_of)},\"season\":$last,\"games\":${games.len()},\"players\":{${std.text.join(pj, ",")}},\"teams\":$teams_json,\"upcoming\":$upcoming_json,\"pre\":[${std.text.join(pre_j, ",")}],\"injuries\":$inj_meta,\"starters\":$st_meta,\"generated\":"
     // the same file but for `generated`: left as it is

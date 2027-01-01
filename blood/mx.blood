@@ -1,7 +1,8 @@
 namespace pjport
 
 // tools/models.js's Model X search (nhl v44): every setting of the grid (the averages' weight on the newest game, their carry between
-// seasons, the ridge penalty) scored on the walk-forward of the finished seasons, each fit by Newton's method on scaled columns.
+// seasons, the ridge penalty), each fit by Newton's method on scaled columns; since nhl v49 fitted on the season in play's finals to
+// who won and scored by its straight-up wins on those DraftKings lined, the most wins first, the first in the grid's order on a tie.
 // Reads NHL_MX_IN (mxInput's JSON), writes NHL_MX_OUT as mxSearchText does, byte for byte: every sum and product in the
 // JavaScript's order.
 
@@ -191,7 +192,7 @@ pub fn mx_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.C
         gs.push(MxG { season: mx_cell(r, 0), win: mx_cell(r, 1), elo: mx_cell(r, 2), pl: mx_cell(r, 7), mk: mx_opt(r, 8), h, a, hv, av, hhas, ahas })
     }
     let y: Vec<f64> = []
-    for g in gs { y.push(g.mk) }
+    for g in gs { y.push(g.win) }
     let table: Vec<str> = []
     let best_a: f64 = 0.0
     let best_c: f64 = 0.0
@@ -202,29 +203,25 @@ pub fn mx_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.C
         for cc in gc {
             let x = mx_features(gs, nt, a, cc)
             for l2 in gl {
-                let ll: f64 = 0.0
-                let n: f64 = 0.0
+                let won: f64 = 0.0
                 for s in walk {
                     let tr: Vec<u64> = []
-                    for i in 0..gs.len() { if gs[i].season >= first && gs[i].season < s && !std.f64.is_nan(y[i]) { tr.push(i) } }
+                    for i in 0..gs.len() { if gs[i].season == s { tr.push(i) } }
                     let w = mx_ridge(x, y, tr, l2)
                     for i in 0..gs.len() {
-                        if gs[i].season == s && !std.f64.is_nan(y[i]) {
+                        if gs[i].season == s && !std.f64.is_nan(gs[i].mk) {
                             let z: f64 = 0.0
                             for j in 0..9 { z += w[j] * x[i * 9 + j] }
-                            let d = mx_sig(z) - y[i]
-                            ll += if d < 0.0 { -d } else { d }
-                            n += 1.0
+                            if (z >= 0.0) == (y[i] == 1.0) { won += 1.0 }
                         }
                     }
                 }
-                ll /= n
-                table.push("[${js_num(a)},${js_num(cc)},${js_num(l2)},${js_num(ll)}]")
-                if !have || ll < best_ll { have = true; best_a = a; best_c = cc; best_l = l2; best_ll = ll }
+                table.push("[${js_num(a)},${js_num(cc)},${js_num(l2)},${js_num(won)}]")
+                if !have || won > best_ll { have = true; best_a = a; best_c = cc; best_l = l2; best_ll = won }
             }
         }
     }
-    let body = "{\"best\":{\"a\":${js_num(best_a)},\"carry\":${js_num(best_c)},\"l2\":${js_num(best_l)},\"mae\":${js_num(best_ll)}},\"table\":[\n${std.text.join(table, ",\n")}\n]}\n"
+    let body = "{\"best\":{\"a\":${js_num(best_a)},\"carry\":${js_num(best_c)},\"l2\":${js_num(best_l)},\"wins\":${js_num(best_ll)}},\"table\":[\n${std.text.join(table, ",\n")}\n]}\n"
     let _ = std.sys.Fs.write(out_f, std.bytes.of_str(body)) catch { _ => { return 1 } }
     let t1 = std.sys.Clock.now()
     std.sys.Stdio.write_out("Model X's search (Blood): ${table.len()} settings, ms ${(t1 - t0) / 1000000}\n") catch { _ => { return 1 } }

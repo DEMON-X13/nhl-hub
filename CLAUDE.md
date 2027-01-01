@@ -1370,6 +1370,14 @@ and DraftKings.
   0.6645 and 362-271), the night's starter's goals saved above expected (nothing), any one stat left out (expected goals and the shot
   attempts share carry it). Late goalie and injury news against DraftKings' first line of this season's 545 games (about 28 hours
   ahead, from the published states): nothing once the starter is the box files' mark (the line moves toward the news, corr. 0.18).
+  **Fitted to DraftKings' line since nhl v46** (1 January 2027, the owner's "assign different weights to the variables to make it as
+  close as the draftkings line as possible"): the weights are fitted with DraftKings' chance (the moneyline with its margin out, the
+  closing line on past seasons, the job's frozen line this season) as the target in place of who won, on the games with a line, and
+  the search chooses its setting by the walk-forward's mean distance from that chance (`mae`; Blood's `nhl mxsearch` the same, byte
+  for byte): a 0.06, carry 0.5, ridge 0, `vx` 0620cc1213c3. The line is the target only, never an input. This season, out of sample,
+  on the 634 finals with a line: 3.42 points from DraftKings' chance on average before, 2.80 after; the same pick as DraftKings 86.9%
+  then 87.7%; straight up 378-263 then 381-260 on 641 finals. Its log loss on results rose a hair (0.6598 to 0.6619): a fit to the line
+  gives up a little of the results. An averaging weight for each stat, searched on the same target, came out no closer (2.80).
   None of its stats added to the call's model over the line (tested on the same seasons: research/model-x in the project's files).
 - **The call** carries it as `models.mx = { v, pHome }`, frozen with the rest; a final from before it gained its chance once from the
   model's replay (what was known before its puck drop), the smoke's frozen-call check letting only that through. THE GAME MODEL holds

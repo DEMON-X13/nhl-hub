@@ -16,7 +16,7 @@
    his share of the ice time to a fitted power (so a fourth-liner moves relatively more than his
    minutes say). The goalie moves on his own surprise, the goals he conceded against the shots he
    faced at the league's conversion. A player's first rating is a rookie's, below average; ratings
-   carry part way toward zero between seasons.
+   since nhl v47 start afresh each season (carry 0: the owner's "only include this year"), the season-end figures kept in `seasons` for the history.
 
    Fit on 2022-23 to 2024-25 by coordinate search on log loss with the lineup known and minutes
    projected from each player's last eight games; 2021-22 warms up; 2025-26 is held out and scored
@@ -53,12 +53,12 @@ const ROOT = path.join(__dirname, '..'), DATA = process.env.NHL_DATA || path.joi
 const STATE_F = process.env.NHL_STATE || path.join(ROOT, 'state.json');
 const OUTF = path.join(DATA, 'players.json');
 const WARM = 2022, FIT_TO = 2025;
-const DEFAULT = { K: 0.3, Kg: 0.03, pow: 0.5, carry: 0.8, rookie: -0.5, rookieG: -0.05, hfa: 0.12, blend: 0.3, clip: 12, clipG: 3, recent: 8 };
+const DEFAULT = { K: 0.3, Kg: 0.03, pow: 0.5, carry: 0, rookie: -0.5, rookieG: -0.05, hfa: 0.12, blend: 0.3, clip: 12, clipG: 3, recent: 8 };
 const GRID = {
   K: [0.05, 0.1, 0.2, 0.3, 0.5, 0.8],
   Kg: [0, 0.01, 0.02, 0.03, 0.05, 0.08],
   pow: [0.5, 0.75, 1],
-  carry: [0.5, 0.6, 0.7, 0.8, 0.9, 1],
+  carry: [0],                                   // nhl v47, the owner's "only include this year": every rating starts each season afresh
   rookie: [0, -0.25, -0.5, -1],
   rookieG: [0, -0.03, -0.06, -0.1],
   hfa: [0.06, 0.09, 0.12, 0.15, 0.18],

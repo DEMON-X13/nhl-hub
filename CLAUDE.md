@@ -1378,6 +1378,13 @@ and DraftKings.
   on the 634 finals with a line: 3.42 points from DraftKings' chance on average before, 2.80 after; the same pick as DraftKings 86.9%
   then 87.7%; straight up 378-263 then 381-260 on 641 finals. Its log loss on results rose a hair (0.6598 to 0.6619): a fit to the line
   gives up a little of the results. An averaging weight for each stat, searched on the same target, came out no closer (2.80).
+  **Rebuilt on matchups since nhl v48** (1 January 2027, the owner's "start over the model x with the variables i mentioned but also
+  account for matchups between the new and improved elo ratings", after nhl v47's this-season-only ratings): `x_pl`, the player
+  model's chance (which blends the team Elo in), gave way to `x_mu`, the matchups: log(home expected goals / away expected goals) by
+  the player model, each side's attack against the other's defence and goalie on this season's ratings weighted by minutes
+  (players.json's `pre` now `[id, pHome, lh, la]`, players.js and Blood's `nhl players` byte for byte). The owner's five stats kept.
+  The team Elo was tried out, the owner's list not naming it: 3.77 points from DraftKings' chance and 376-265 this season, against
+  2.82 and 379-262 with it, so it stays. `vx` dcd3e5e26b8b (a 0.06, carry 0.7, ridge 0); nhl v47's was 2.82 and 380-261.
   None of its stats added to the call's model over the line (tested on the same seasons: research/model-x in the project's files).
 - **The call** carries it as `models.mx = { v, pHome }`, frozen with the rest; a final from before it gained its chance once from the
   model's replay (what was known before its puck drop), the smoke's frozen-call check letting only that through. THE GAME MODEL holds

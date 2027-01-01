@@ -45,7 +45,7 @@ priv fn mx_nums(c: std.json.Cursor) -> Vec<f64> {
     out
 }
 
-/// A game: its season, the result, the Elo's log-odds, the player model's (the lineup known before it, `pl`), the two clubs and each club's six numbers (a NaN where there is none);
+/// A game: its season, the result, the Elo's log-odds, the matchups (the player model's log(lh / la) on the lineup known before it, `pl`), the two clubs and each club's six numbers (a NaN where there is none);
 /// `has` whether MoneyPuck had the club's row at all.
 pub struct MxG { season: f64, win: f64, elo: f64, pl: f64, mk: f64, h: u64, a: u64, hv: Vec<f64>, av: Vec<f64>, hhas: bool, ahas: bool }
 
@@ -73,7 +73,7 @@ priv fn mx_opt(r: std.json.Cursor, i: u64) -> f64 {
     c.as_f64() ?? mx_nan()
 }
 
-/// The rows of inputs before each game (flat, 9 a row: 1, the Elo's log-odds, the six gaps, the player model's log-odds), on averages of weight a and carry c.
+/// The rows of inputs before each game (flat, 9 a row: 1, the Elo's log-odds, the six gaps, the matchups), on averages of weight a and carry c.
 priv fn mx_features(gs: Vec<MxG>, nt: u64, a: f64, c: f64) -> Vec<f64> {
     let lg: Vec<f64> = [0.0, 0.9, 0.0, 0.0, 0.0, 0.5]
     let t: Vec<f64> = Vec.filled(nt * 6, 0.0)

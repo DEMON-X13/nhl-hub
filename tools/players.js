@@ -427,7 +427,7 @@ function main() {
   const out = { params: P, league: { shots: +LEAGUE.shots.toFixed(2), conv: +LEAGUE.conv.toFixed(4) }, report, asOf: games[games.length - 1].date, season: last, games: games.length, players, teams, upcoming,
     /* `pre` (nhl v45): every boxed final's chance on the lineup known before it (each club's previous game, its goalie in net then),
        which Model X reads (tools/models.js): a note beside the ratings, read by no call of this file's */
-    pre: lastR.recs.map(r => [String(r.id), +r.pHome.toFixed(4)]),
+    pre: lastR.recs.map(r => [String(r.id), +r.pHome.toFixed(4), +r.lh.toFixed(3), +r.la.toFixed(3)]),   // nhl v48: each side's expected goals, its attack against the other's defence and goalie (Model X's matchups)
     injuries: injMeta, starters: stMeta, generated: prev ? prev.generated : null };
   const same = prev && JSON.stringify(Object.assign({}, prev, { generated: null })) === JSON.stringify(Object.assign({}, out, { generated: null }));
   out.generated = same ? prev.generated : new Date().toISOString().slice(0, 16) + 'Z';

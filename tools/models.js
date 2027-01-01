@@ -38,10 +38,11 @@ const LEAGUE = { shots: 30 };
 /* Model X (nhl v43): the owner's stats with no market in them, on the team Elo's own chance: goals saved above expected and save
    percentage, 5-on-5 goal differential, expected goals for less against, net special teams in expected goals, and the 5-on-5 shot
    attempts share, each a club's moving average (the same `a` and `carry`) of its MoneyPuck game rows (data/mp.json, tools/mp.js) */
-const MXF = ['eloL', 'x_gsax', 'x_sv', 'x_gd5', 'x_xgd', 'x_stx', 'x_cf', 'x_pl'];
-/* x_pl (nhl v45): the player model's log-odds on the game, its players' ratings weighted by their minutes against the other lineup
-   (tools/players.js): a final's on the lineup known before it (players.json's `pre`, each club's previous game), a game to come's on
-   tonight's lineup (its `upcoming`: the injury report and DailyFaceoff's goalie); the Elo's where it has none */
+const MXF = ['eloL', 'x_gsax', 'x_sv', 'x_gd5', 'x_xgd', 'x_stx', 'x_cf', 'x_mu'];
+/* x_mu (nhl v48, in the place of nhl v45's x_pl): the matchups, the player model's expected goals each side (its attack against the
+   other's defence and goalie, this season's ratings weighted by minutes), as log(home / away): a final's on the lineup known before
+   it (players.json's `pre`, each club's previous game), a game to come's on tonight's (its `upcoming`: the injury report and
+   DailyFaceoff's goalie). Without the team Elo (eloL) the rebuild was 3.77 points from DraftKings' line where it is 2.82: it stays. */
 const MXL = { gsax: 0, sv: 0.9, gd5: 0, xgd: 0, stx: 0, cf: 0.5 }, MXK = Object.keys(MXL);
 /* a club's game row as Model X's six numbers; a save percentage or shot share MoneyPuck cannot give keeps the club's average */
 const mxVals = r => ({ gsax: r.xgaRaw - r.ga, sv: r.sogA > 5 ? 1 - r.ga / r.sogA : null, gd5: r.gf5 - r.ga5, xgd: r.xgF - r.xgA, stx: r.ppx + r.pkx, cf: r.cf5 === null ? null : r.cf5 });
@@ -86,8 +87,11 @@ class Feats {
       in7: inN(H, 7) - inN(A, 7), b3in4: (inN(H, 3) >= 2 ? 1 : 0) - (inN(A, 3) >= 2 ? 1 : 0), home3: H.road >= 3 ? 1 : 0 };
     f.eloL = logit(pre.pHome);
     for (const k of MXK) f['x_' + k] = H.mx[k] - A.mx[k];
+    /* the matchups (nhl v48, in x_pl's place): the player model's expected goals each side, the home attack against the away
+       defence and goalie and the away attack against the home's, this season's ratings weighted by minutes, as the log of their
+       ratio; level where the player model has no view of the game */
     const q = this.pl && this.pl.get(String(g.id));
-    f.x_pl = q > 0 && q < 1 ? logit(q) : f.eloL;
+    f.x_mu = q && q.lh > 0 && q.la > 0 ? Math.log(q.lh / q.la) : 0;
     return f;
   }
   /* a final: the Elo, the schedule, and from its box score the clubs' averages */
@@ -130,12 +134,13 @@ function readLines(dataDir) {
 }
 /* data/mp.json by date and club: a game's row is the club's on its date (a day either side, MoneyPuck's date being the local one)
    against the same opponent */
-/* the player model's chance on each game (x_pl): players.json's `pre` for the finals it boxed, and `upcoming` for the games to come */
+/* the player model's view of each game (Model X's matchups): players.json's `pre` for the finals it boxed ([id, pHome, lh, la]), and
+   `upcoming` for the games to come */
 function readPL(dataDir) {
   const f = path.join(dataDir, 'players.json'); if (!fs.existsSync(f)) return null;
   const o = JSON.parse(fs.readFileSync(f, 'utf8')), out = new Map();
-  for (const [id, p] of o.pre || []) out.set(String(id), p);
-  for (const [id, u] of Object.entries(o.upcoming || {})) if (u && !out.has(String(id))) out.set(String(id), u.pHome);
+  for (const [id, p, lh, la] of o.pre || []) out.set(String(id), { p, lh, la });
+  for (const [id, u] of Object.entries(o.upcoming || {})) if (u && !out.has(String(id))) out.set(String(id), { p: u.pHome, lh: u.lh, la: u.la });
   return out;
 }
 function readMP(dataDir) {
@@ -166,7 +171,7 @@ function replay(Pa, eloParams, finals, box, lines, mp, MXP, pl) {
     F.newSeason(g.season);
     if (g.season >= FIRST - 1) rows.push(Object.assign(F.pre(g, lines[g.id] || g.line || null), { id: g.id, season: g.season, type: g.type, win: g.hs > g.as ? 1 : 0 }));
     const seen = F.play(g, box[g.id], mp);
-    if (g.season >= FIRST - 1) F.log.push({ season: g.season, eloL: rows[rows.length - 1].eloL, pl: rows[rows.length - 1].x_pl, mk: rows[rows.length - 1].mk, win: g.hs > g.as ? 1 : 0, home: g.home, away: g.away, seen });
+    if (g.season >= FIRST - 1) F.log.push({ season: g.season, eloL: rows[rows.length - 1].eloL, mu: rows[rows.length - 1].x_mu, mk: rows[rows.length - 1].mk, win: g.hs > g.as ? 1 : 0, home: g.home, away: g.away, seen });
   }
   return { F, rows };
 }
@@ -202,7 +207,7 @@ function fitX(rows, feats) {
    on the walk-forward of the finished seasons alone. A pure function of one plain input, so Blood's build (blood/mx.blood, `nhl
    mxsearch`) can do it the same way: tools/blood.js runs Blood's where NHL_BLOOD names the binary, NHL_BLOOD_CHECK=1 holds the two to
    the same text byte for byte. The input: { grid: { a, carry, l2 }, first, walk, games: [[season, win, eloL, home, away, homeRow,
-   awayRow]] }, a club an index and its row Model X's six numbers or null where MoneyPuck had none. ---------- */
+   awayRow, matchups, DraftKings' chance]] }, a club an index and its row Model X's six numbers or null where MoneyPuck had none. ---------- */
 /* exp and ln made of + - * / and floor alone, the same steps in blood/mx.blood, so the two builds agree to the last bit (Math.exp and
    Math.log are within an ulp of the truth, not of each other's) */
 const LN2 = 0.6931471805599453;
@@ -280,7 +285,7 @@ function mxSearch(inp) {
 const mxSearchText = R => '{"best":' + JSON.stringify(R.best) + ',"table":[\n' + R.table.map(r => JSON.stringify(r)).join(',\n') + '\n]}\n';
 function mxInput(log, walk) {
   const ix = {}, team = t => ix[t] === undefined ? (ix[t] = Object.keys(ix).length) : ix[t];
-  return { grid: MX_GRID, first: FIRST, walk, games: log.map(g => [g.season, g.win, g.eloL, team(g.home), team(g.away), g.seen[0] || null, g.seen[1] || null, g.pl, g.mk]) };
+  return { grid: MX_GRID, first: FIRST, walk, games: log.map(g => [g.season, g.win, g.eloL, team(g.home), team(g.away), g.seen[0] || null, g.seen[1] || null, g.mu, g.mk]) };
 }
 const logloss = (ps, ys) => { let s = 0; for (let i = 0; i < ps.length; i++) { const p = Math.min(0.999, Math.max(0.001, ps[i])); s -= ys[i] * Math.log(p) + (1 - ys[i]) * Math.log(1 - p); } return s / ps.length; };
 const score = (ps, ys) => ({ n: ps.length, logloss: r4(logloss(ps, ys)), acc: r4(ps.reduce((a, p, i) => a + ((p >= 0.5) === (ys[i] === 1) ? 1 : 0), 0) / ps.length) });

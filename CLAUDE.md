@@ -1838,7 +1838,12 @@ inside its `.wrap`).
 The player model (`tools/players.js`) is the NBA Hub's idea: every skater an offence and a defence
 rating, every goalie a save rating, in goals a game for a player on the ice all game; a club is its
 lineup weighted by ice time plus its goalie; after a final the surprise in regulation goals moves
-who was on the ice. Fitted on 2022-23 to 2024-25 with 2025-26 held out, and scored cold season by
+who was on the ice. **Since nhl v47 (1 January 2027, the owner's "I really only want to include this year performance and
+efficiency when assigning an elo", then "Everywhere, models too") every rating starts each season afresh** (`carry` 0, the grid's
+only value; each season-end figure stays in `seasons`, which ELO Ratings' Career, Trend and Peak read). It costs the model a little:
+this season 380-261 and log loss 0.6628 where a carry of 1 had 383-258 and 0.6600, walk-forward 0.6577, 0.6614, 0.6817 where it
+had 0.6558, 0.6596, 0.6808; the goals layer's margin a hair worse and its total a hair better. Model X refitted on it (`vx`
+191420f84e19): 380-261, 2.82 points from DraftKings' chance, where it had 381-260 and 2.80. Fitted on 2022-23 to 2024-25 with 2025-26 held out, and scored cold season by
 season (walk-forward); `report.use` in `players.json` is whether it beat the team Elo cold, and only
 then does the page's call switch to it (`by: 'players'` on the game row, the Elo's view kept beside
 it as `elo`). Do not tune it on the season in progress. Each game's lineup (WHO PLAYS in

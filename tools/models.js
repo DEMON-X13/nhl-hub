@@ -166,7 +166,7 @@ function replay(Pa, eloParams, finals, box, lines, mp, MXP, pl) {
     F.newSeason(g.season);
     if (g.season >= FIRST - 1) rows.push(Object.assign(F.pre(g, lines[g.id] || g.line || null), { id: g.id, season: g.season, type: g.type, win: g.hs > g.as ? 1 : 0 }));
     const seen = F.play(g, box[g.id], mp);
-    if (g.season >= FIRST - 1) F.log.push({ season: g.season, eloL: rows[rows.length - 1].eloL, pl: rows[rows.length - 1].x_pl, win: g.hs > g.as ? 1 : 0, home: g.home, away: g.away, seen });
+    if (g.season >= FIRST - 1) F.log.push({ season: g.season, eloL: rows[rows.length - 1].eloL, pl: rows[rows.length - 1].x_pl, mk: rows[rows.length - 1].mk, win: g.hs > g.as ? 1 : 0, home: g.home, away: g.away, seen });
   }
   return { F, rows };
 }
@@ -254,7 +254,7 @@ function mxFeatures(inp, a, c) {
   return out;
 }
 function mxSearch(inp) {
-  const ys = inp.games.map(g => g[1]), table = [];
+  const ys = inp.games.map(g => g[8] === null || g[8] === undefined ? null : g[8]), table = [];   // nhl v46: fitted to DraftKings' line (its chance with the margin out), scored by how far from it
   let best = null;
   for (const a of inp.grid.a) for (const c of inp.grid.carry) {
     const X = mxFeatures(inp, a, c);
@@ -262,25 +262,25 @@ function mxSearch(inp) {
       let ll = 0, n = 0;
       for (const s of inp.walk) {
         const tr = [], ty = [];
-        for (let i = 0; i < X.length; i++) if (inp.games[i][0] >= inp.first && inp.games[i][0] < s) { tr.push(X[i]); ty.push(ys[i]); }
+        for (let i = 0; i < X.length; i++) if (inp.games[i][0] >= inp.first && inp.games[i][0] < s && ys[i] !== null) { tr.push(X[i]); ty.push(ys[i]); }
         const w = fitRidge(tr, ty, l2);
-        for (let i = 0; i < X.length; i++) if (inp.games[i][0] === s) {
+        for (let i = 0; i < X.length; i++) if (inp.games[i][0] === s && ys[i] !== null) {
           let z = 0; for (let j = 0; j < w.length; j++) z += w[j] * X[i][j];
-          const p = Math.min(0.999, Math.max(0.001, mxSig(z)));
-          ll -= ys[i] * mxLn(p) + (1 - ys[i]) * mxLn(1 - p); n++;
+          const p = mxSig(z), d = p - ys[i];
+          ll += d < 0 ? -d : d; n++;
         }
       }
       ll /= n; table.push([a, c, l2, ll]);
       if (!best || ll < best[3]) best = [a, c, l2, ll];
     }
   }
-  return { best: { a: best[0], carry: best[1], l2: best[2], logloss: best[3] }, table };
+  return { best: { a: best[0], carry: best[1], l2: best[2], mae: best[3] }, table };
 }
 /* the search's text, as Blood writes it too */
 const mxSearchText = R => '{"best":' + JSON.stringify(R.best) + ',"table":[\n' + R.table.map(r => JSON.stringify(r)).join(',\n') + '\n]}\n';
 function mxInput(log, walk) {
   const ix = {}, team = t => ix[t] === undefined ? (ix[t] = Object.keys(ix).length) : ix[t];
-  return { grid: MX_GRID, first: FIRST, walk, games: log.map(g => [g.season, g.win, g.eloL, team(g.home), team(g.away), g.seen[0] || null, g.seen[1] || null, g.pl]) };
+  return { grid: MX_GRID, first: FIRST, walk, games: log.map(g => [g.season, g.win, g.eloL, team(g.home), team(g.away), g.seen[0] || null, g.seen[1] || null, g.pl, g.mk]) };
 }
 const logloss = (ps, ys) => { let s = 0; for (let i = 0; i < ps.length; i++) { const p = Math.min(0.999, Math.max(0.001, ps[i])); s -= ys[i] * Math.log(p) + (1 - ys[i]) * Math.log(1 - p); } return s / ps.length; };
 const score = (ps, ys) => ({ n: ps.length, logloss: r4(logloss(ps, ys)), acc: r4(ps.reduce((a, p, i) => a + ((p >= 0.5) === (ys[i] === 1) ? 1 : 0), 0) / ps.length) });
@@ -303,9 +303,9 @@ function fit() {
   require('./blood').step('mxsearch', [outF], { NHL_MX_IN: inF, NHL_MX_OUT: outF }, () => fs.writeFileSync(outF, mxSearchText(mxSearch(JSON.parse(fs.readFileSync(inF, 'utf8'))))));
   const SR = JSON.parse(fs.readFileSync(outF, 'utf8')); fs.rmSync(inF); fs.rmSync(outF);
   const MXP = { a: SR.best.a, carry: SR.best.carry, l2: SR.best.l2 };
-  log(`Model X's search: ${SR.table.length} settings in ${((Date.now() - t0) / 1000).toFixed(1)} s, the best a ${MXP.a}, carry ${MXP.carry}, ridge ${MXP.l2} (walk-forward ${SR.best.logloss.toFixed(4)})`);
+  log(`Model X's search: ${SR.table.length} settings in ${((Date.now() - t0) / 1000).toFixed(1)} s, the best a ${MXP.a}, carry ${MXP.carry}, ridge ${MXP.l2} (walk-forward, off DraftKings' line by ${(SR.best.mae * 100).toFixed(2)} points)`);
   const rowsX = replay(P, model.params, finals, box, lns, mp, MXP, pl).rows;
-  const mxFit = R => ({ feats: MXF, w: fitRidge(R.map(f => [1].concat(MXF.map(k => f[k]))), R.map(f => f.win), MXP.l2).map(v => +v.toFixed(6)) });
+  const mxFit = R0 => { const R = R0.filter(f => f.mk !== null); return { feats: MXF, target: 'line', w: fitRidge(R.map(f => [1].concat(MXF.map(k => f[k]))), R.map(f => f.mk), MXP.l2).map(v => +v.toFixed(6)) }; };
   const lined = rows.filter(f => f.mk !== null);
   log(`${finals.length} finals; fitted on ${FIRST}-${LAST} (${lined.filter(f => f.season >= FIRST && f.season <= LAST).length} with a line), walked forward on ${WALK.join(', ')}`);
   /* walk-forward: each season by weights fitted on the seasons before it, against the market's own chance and the team Elo */

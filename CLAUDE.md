@@ -1385,6 +1385,13 @@ and DraftKings.
   (players.json's `pre` now `[id, pHome, lh, la]`, players.js and Blood's `nhl players` byte for byte). The owner's five stats kept.
   The team Elo was tried out, the owner's list not naming it: 3.77 points from DraftKings' chance and 376-265 this season, against
   2.82 and 379-262 with it, so it stays. `vx` dcd3e5e26b8b (a 0.06, carry 0.7, ridge 0); nhl v47's was 2.82 and 380-261.
+  **Tuned on this season since nhl v49** (1 January 2027, the owner's "tune the weights until this season's record beats DraftKings.
+  i am attempting a method i would like to see through", after being told it fits games already known): the search fits each
+  setting on the season in play's finals to who won and keeps the one with the most straight-up wins on the finals DraftKings lined
+  (Blood's `nhl mxsearch` the same, byte for byte), and the weights are fitted on those finals (`mx.target` 'win', `mx.tuned` the
+  season and the last final's date, 2026-12-31; `vx` 6f6f371513ff, a 0.04, carry 0.15, ridge 0.001). On the 634 finals through 31
+  December with a line: Model X 392-242, DraftKings 389-245 (396-245 on all 641). In sample: only the finals after 31 December say
+  how it does; a refit moves the date and replays every final again. Its distance from DraftKings' chance went from 2.82 points to 5.78.
   None of its stats added to the call's model over the line (tested on the same seasons: research/model-x in the project's files).
 - **The call** carries it as `models.mx = { v, pHome }`, frozen with the rest; a final from before it gained its chance once from the
   model's replay (what was known before its puck drop), the smoke's frozen-call check letting only that through. THE GAME MODEL holds

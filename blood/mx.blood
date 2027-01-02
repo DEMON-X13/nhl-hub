@@ -119,18 +119,21 @@ priv fn mx_solve(mut m: Vec<f64>, k: u64) -> Vec<f64> {
     d
 }
 
-/// The ridge fit on the rows chosen (`rows`, indices into the flat X) and the weights on the raw columns.
-priv fn mx_ridge(x: Vec<f64>, y: Vec<f64>, rows: Vec<u64>, l2: f64) -> Vec<f64> {
-    let k: u64 = 9
+/// The ridge fit on the rows chosen (`rows`, indices into the flat X) on the columns chosen (`cols`, the intercept's 0 first) and the
+/// weights on the raw columns, 0 on a column left out.
+priv fn mx_ridge(x: Vec<f64>, y: Vec<f64>, rows: Vec<u64>, l2: f64, cols: Vec<u64>) -> Vec<f64> {
+    let st: u64 = 9
+    let k = cols.len()
     let n = rows.len()
     let nf = n.to_f64()
     let sd: Vec<f64> = [1.0]
-    for j in 1..k {
+    for q in 1..k {
+        let j = cols[q]
         let m: f64 = 0.0
-        for i in rows { m += x[i * k + j] }
+        for i in rows { m += x[i * st + j] }
         m /= nf
         let v: f64 = 0.0
-        for i in rows { v += (x[i * k + j] - m) * (x[i * k + j] - m) }
+        for i in rows { v += (x[i * st + j] - m) * (x[i * st + j] - m) }
         let s = std.f64.sqrt(v / nf)
         sd.push(if s == 0.0 || std.f64.is_nan(s) { 1.0 } else { s })
     }
@@ -139,14 +142,14 @@ priv fn mx_ridge(x: Vec<f64>, y: Vec<f64>, rows: Vec<u64>, l2: f64) -> Vec<f64> 
         let m: Vec<f64> = Vec.filled(k * (k + 1), 0.0)
         for i in rows {
             let z: f64 = 0.0
-            for j in 0..k { z += w[j] * (x[i * k + j] / sd[j]) }
+            for q in 0..k { z += w[q] * (x[i * st + cols[q]] / sd[q]) }
             let p = mx_sig(z)
             let e = p - y[i]
             let v = p * (1.0 - p)
             for a in 0..k {
-                let xa = x[i * k + a] / sd[a]
+                let xa = x[i * st + cols[a]] / sd[a]
                 m[a * (k + 1) + k] += e * xa
-                for b in 0..k { m[a * (k + 1) + b] += v * xa * (x[i * k + b] / sd[b]) }
+                for b in 0..k { m[a * (k + 1) + b] += v * xa * (x[i * st + cols[b]] / sd[b]) }
             }
         }
         for a in 1..k {
@@ -158,9 +161,27 @@ priv fn mx_ridge(x: Vec<f64>, y: Vec<f64>, rows: Vec<u64>, l2: f64) -> Vec<f64> 
         for i in 0..k { w[i] = w[i] - d[i]; if !(std.f64.abs(d[i]) < 0.000000000001) { small = false } }
         if small { break }
     }
-    let out: Vec<f64> = []
-    for j in 0..k { out.push(w[j] / sd[j]) }
+    let out: Vec<f64> = Vec.filled(st, 0.0)
+    for q in 0..k { out[cols[q]] = w[q] / sd[q] }
     out
+}
+
+/// nhl v50: the fit with no input counting backwards, as fitNN: every input's weight 0 or more, the most negative one left out and the
+/// rest fitted again until none is below 0.
+priv fn mx_nn(x: Vec<f64>, y: Vec<f64>, rows: Vec<u64>, l2: f64) -> Vec<f64> {
+    let free: Vec<u64> = [1, 2, 3, 4, 5, 6, 7, 8]
+    loop {
+        let cols: Vec<u64> = [0]
+        for j in free { cols.push(j) }
+        let w = mx_ridge(x, y, rows, l2, cols)
+        let mi: u64 = 99
+        let mv: f64 = 0.0
+        for q in 0..free.len() { if w[free[q]] < mv { mv = w[free[q]]; mi = q } }
+        if mi == 99 { return w }
+        let nf2: Vec<u64> = []
+        for q in 0..free.len() { if q != mi { nf2.push(free[q]) } }
+        free = nf2
+    }
 }
 
 pub fn mx_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
@@ -177,6 +198,7 @@ pub fn mx_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.C
     let gl = mx_nums(grid.field("l2") ?? std.json.Cursor.new([]))
     let first = (c.field("first") ?? std.json.Cursor.new([])).as_f64() ?? 0.0
     let walk = mx_nums(c.field("walk") ?? std.json.Cursor.new([]))
+    let upto_f = (c.field("upto") ?? std.json.Cursor.new([])).as_f64() ?? 0.0
     let gs: Vec<MxG> = []
     let nt: u64 = 0
     let gg = c.field("games") ?? std.json.Cursor.new([])
@@ -206,10 +228,10 @@ pub fn mx_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.C
                 let won: f64 = 0.0
                 for s in walk {
                     let tr: Vec<u64> = []
-                    for i in 0..gs.len() { if gs[i].season == s { tr.push(i) } }
-                    let w = mx_ridge(x, y, tr, l2)
+                    for i in 0..gs.len() { if i.to_f64() < upto_f && gs[i].season == s { tr.push(i) } }
+                    let w = mx_nn(x, y, tr, l2)
                     for i in 0..gs.len() {
-                        if gs[i].season == s && !std.f64.is_nan(gs[i].mk) {
+                        if i.to_f64() < upto_f && gs[i].season == s && !std.f64.is_nan(gs[i].mk) {
                             let z: f64 = 0.0
                             for j in 0..9 { z += w[j] * x[i * 9 + j] }
                             if (z >= 0.0) == (y[i] == 1.0) { won += 1.0 }

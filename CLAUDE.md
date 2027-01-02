@@ -1392,6 +1392,13 @@ and DraftKings.
   season and the last final's date, 2026-12-31; `vx` 6f6f371513ff, a 0.04, carry 0.15, ridge 0.001). On the 634 finals through 31
   December with a line: Model X 392-242, DraftKings 389-245 (396-245 on all 641). In sample: only the finals after 31 December say
   how it does; a refit moves the date and replays every final again. Its distance from DraftKings' chance went from 2.82 points to 5.78.
+  **No weight counting backwards since nhl v50** (2 January 2027, the owner's "swap to better version", after being shown that v49
+  gave goals saved above expected, 5-on-5 goal differential and special teams negative weights): every input's weight is 0 or more
+  (`fitNN`: the most negative input is left out and the rest fitted again until none is below 0; Blood's `mx_nn` the same, byte for
+  byte), the same search and target, the cutoff held at 31 December 2026 (`NHL_MX_THROUGH` moves it; `upto` in the search's input).
+  `vx` 9f9e5eadb86e, a 0.2, carry 0.15, ridge 0.003: the team Elo 51%, the matchups 19%, the shot attempts share 18%, expected goals
+  12%, the other four 0. On the 634 finals through 31 December with a line: 382-252 against DraftKings' 389-245. v49's weights
+  (392-242, `vx` 6f6f371513ff) are in PR 59's data/models.json.
   None of its stats added to the call's model over the line (tested on the same seasons: research/model-x in the project's files).
 - **The call** carries it as `models.mx = { v, pHome }`, frozen with the rest; a final from before it gained its chance once from the
   model's replay (what was known before its puck drop), the smoke's frozen-call check letting only that through. THE GAME MODEL holds

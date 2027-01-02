@@ -245,6 +245,19 @@ function fitRidge(X, y, l2) {
   }
   return w.map((x, j) => x / sd[j]);
 }
+/* nhl v50 (2 January 2027, the owner's "swap to better version"): the fit with no input counting backwards, every input's weight 0 or
+   more (each is the home club's better less the away club's: a better figure may only help): the most negative weight's input is left
+   out and the rest fitted again, until none is below 0; the weights on every column, 0 on those left out */
+function fitNN(X, y, l2) {
+  let free = [1, 2, 3, 4, 5, 6, 7, 8];
+  for (;;) {
+    const w = fitRidge(X.map(r => [r[0]].concat(free.map(j => r[j]))), y, l2);
+    let mi = -1, mv = 0;
+    free.forEach((j, q) => { if (w[q + 1] < mv) { mv = w[q + 1]; mi = q; } });
+    if (mi < 0) { const full = new Array(9).fill(0); full[0] = w[0]; free.forEach((j, q) => { full[j] = w[q + 1]; }); return full; }
+    free = free.filter((_, q) => q !== mi);
+  }
+}
 /* each game's inputs before it on averages of weight a and carry c */
 function mxFeatures(inp, a, c) {
   const L = [0, 0.9, 0, 0, 0, 0.5], T = [], out = [];
@@ -270,9 +283,9 @@ function mxSearch(inp) {
       let won = 0;
       for (const s of inp.walk) {
         const tr = [], ty = [];
-        for (let i = 0; i < X.length; i++) if (inp.games[i][0] === s) { tr.push(X[i]); ty.push(ys[i]); }
-        const w = fitRidge(tr, ty, l2);
-        for (let i = 0; i < X.length; i++) if (inp.games[i][0] === s && inp.games[i][8] !== null && inp.games[i][8] !== undefined) {
+        for (let i = 0; i < inp.upto; i++) if (inp.games[i][0] === s) { tr.push(X[i]); ty.push(ys[i]); }
+        const w = fitNN(tr, ty, l2);
+        for (let i = 0; i < inp.upto; i++) if (inp.games[i][0] === s && inp.games[i][8] !== null && inp.games[i][8] !== undefined) {
           let z = 0; for (let j = 0; j < w.length; j++) z += w[j] * X[i][j];
           if ((z >= 0) === (ys[i] === 1)) won++;
         }
@@ -285,9 +298,9 @@ function mxSearch(inp) {
 }
 /* the search's text, as Blood writes it too */
 const mxSearchText = R => '{"best":' + JSON.stringify(R.best) + ',"table":[\n' + R.table.map(r => JSON.stringify(r)).join(',\n') + '\n]}\n';
-function mxInput(log, walk) {
+function mxInput(log, walk, upto) {
   const ix = {}, team = t => ix[t] === undefined ? (ix[t] = Object.keys(ix).length) : ix[t];
-  return { grid: MX_GRID, first: FIRST, walk, games: log.map(g => [g.season, g.win, g.eloL, team(g.home), team(g.away), g.seen[0] || null, g.seen[1] || null, g.mu, g.mk]) };
+  return { grid: MX_GRID, first: FIRST, walk, upto: upto === undefined ? log.length : upto, games: log.map(g => [g.season, g.win, g.eloL, team(g.home), team(g.away), g.seen[0] || null, g.seen[1] || null, g.mu, g.mk]) };
 }
 const logloss = (ps, ys) => { let s = 0; for (let i = 0; i < ps.length; i++) { const p = Math.min(0.999, Math.max(0.001, ps[i])); s -= ys[i] * Math.log(p) + (1 - ys[i]) * Math.log(1 - p); } return s / ps.length; };
 const score = (ps, ys) => ({ n: ps.length, logloss: r4(logloss(ps, ys)), acc: r4(ps.reduce((a, p, i) => a + ((p >= 0.5) === (ys[i] === 1) ? 1 : 0), 0) / ps.length) });
@@ -305,16 +318,19 @@ function fit() {
   /* Model X's constants by its search (Blood's where NHL_BLOOD names the binary), then the replay on them */
   /* nhl v49: tuned on the season in play's finals (the last finished season's where this one has none yet) */
   const CUR = finals.some(g => g.season > LAST) ? finals[finals.length - 1].season : LAST, WALK0 = [CUR];
-  const TUNED = finals.filter(g => g.season === CUR).map(g => g.date).sort().pop();
+  /* the tuning's cutoff stays where the owner's games to judge it begin (nhl v50: 31 December 2026), NHL_MX_THROUGH to move it */
+  const THROUGH = process.env.NHL_MX_THROUGH || '2026-12-31';
+  const TUNED = finals.filter(g => g.season === CUR && g.date <= THROUGH).map(g => g.date).sort().pop();
+  const UPTO = finals.filter(g => g.season >= FIRST - 1 && g.date <= THROUGH).length, TUNE_IDS = new Set(finals.filter(g => g.season === CUR && g.date <= THROUGH).map(g => String(g.id)));
   const os = require('os'), inF = path.join(os.tmpdir(), `nhl-mx-in-${process.pid}.json`), outF = path.join(os.tmpdir(), `nhl-mx-out-${process.pid}.json`);
-  fs.writeFileSync(inF, JSON.stringify(mxInput(F0.log, WALK0)));
+  fs.writeFileSync(inF, JSON.stringify(mxInput(F0.log, WALK0, UPTO)));
   const t0 = Date.now();
   require('./blood').step('mxsearch', [outF], { NHL_MX_IN: inF, NHL_MX_OUT: outF }, () => fs.writeFileSync(outF, mxSearchText(mxSearch(JSON.parse(fs.readFileSync(inF, 'utf8'))))));
   const SR = JSON.parse(fs.readFileSync(outF, 'utf8')); fs.rmSync(inF); fs.rmSync(outF);
   const MXP = { a: SR.best.a, carry: SR.best.carry, l2: SR.best.l2 };
   log(`Model X's search: ${SR.table.length} settings in ${((Date.now() - t0) / 1000).toFixed(1)} s, the best a ${MXP.a}, carry ${MXP.carry}, ridge ${MXP.l2} (fitted on ${CUR}'s finals through ${TUNED}, ${SR.best.wins} straight-up wins on those DraftKings lined)`);
   const rowsX = replay(P, model.params, finals, box, lns, mp, MXP, pl).rows;
-  const mxFit = R => ({ feats: MXF, target: 'win', w: fitRidge(R.map(f => [1].concat(MXF.map(k => f[k]))), R.map(f => f.win), MXP.l2).map(v => +v.toFixed(6)) });
+  const mxFit = R => ({ feats: MXF, target: 'win', w: fitNN(R.map(f => [1].concat(MXF.map(k => f[k]))), R.map(f => f.win), MXP.l2).map(v => +v.toFixed(6)) });
   const lined = rows.filter(f => f.mk !== null);
   log(`${finals.length} finals; fitted on ${FIRST}-${LAST} (${lined.filter(f => f.season >= FIRST && f.season <= LAST).length} with a line), walked forward on ${WALK.join(', ')}`);
   /* walk-forward: each season by weights fitted on the seasons before it, against the market's own chance and the team Elo */
@@ -327,7 +343,7 @@ function fit() {
   }
   const x = Object.assign({ P, feats: FEATS }, fitX(lined.filter(f => f.season >= FIRST && f.season <= LAST)));
   const v = sha({ x });
-  const mx = Object.assign({ P: MXP, tuned: { season: CUR, through: TUNED } }, mxFit(rowsX.filter(f => f.season === CUR))), vx = sha({ mx });
+  const mx = Object.assign({ P: MXP, tuned: { season: CUR, through: TUNED } }, mxFit(rowsX.filter(f => f.season === CUR && TUNE_IDS.has(String(f.id))))), vx = sha({ mx });
   const nowX = rowsX.filter(f => f.season > LAST);
   const now = rows.filter(f => f.season > LAST), nm = now.filter(f => f.mk !== null);
   const season = now.length ? { season: now[0].season, through: S && S.published, x: score(now.map(f => xP(x, f)), now.map(f => f.win)), mx: score(nowX.map(f => xP(mx, f)), nowX.map(f => f.win)), market: nm.length ? score(nm.map(f => f.mk), nm.map(f => f.win)) : null, teamElo: score(now.map(f => f.pElo), now.map(f => f.win)) } : null;
@@ -356,7 +372,7 @@ function prepare(dataDir, season, games, eloParams) {
   };
 }
 
-module.exports = { mxSearch, mxSearchText, mxInput, mxFeatures, fitRidge, MX_GRID, prepare, callOf, marketOf, xP, fitX, Feats, replay, finalsOf, readBox, readLines, readMP, readPL, FEATS, MXF, FIRST, sha };
+module.exports = { fitNN, mxSearch, mxSearchText, mxInput, mxFeatures, fitRidge, MX_GRID, prepare, callOf, marketOf, xP, fitX, Feats, replay, finalsOf, readBox, readLines, readMP, readPL, FEATS, MXF, FIRST, sha };
 if (require.main === module) {
   if (process.argv[2] === 'fit') fit();
   else { console.log('node tools/models.js fit'); process.exit(2); }

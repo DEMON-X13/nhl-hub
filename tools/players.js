@@ -98,6 +98,10 @@ function loadGames() {
   for (const g of games) if (!inAll.has(String(g.id))) { all.push({ id: g.id, season: g.season, date: g.date, home: g.home, away: g.away, hs: g.hs, as: g.as, periods: g.periods, neutral: g.neutral }); inAll.add(String(g.id)); }
   all.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
   for (const g of all) { m.newSeason(g.season); elo[g.id] = m.play(g); }
+  /* nhl v51: the goalie each final's call was frozen on (what was known before its puck drop), which Model X's goalie Elo reads */
+  const called = new Map();
+  if (S) for (const g of S.games) if (g.state === 'final') { const c = s => { const x = g.pm && g.pm[s] && g.pm[s].goalie; return x && (typeof x.id === 'string' || typeof x.id === 'number') ? String(x.id) : ''; }; called.set(String(g.id), [c('home'), c('away')]); }
+  for (const g of games) { const c = called.get(String(g.id)); g.cH = c ? c[0] : ''; g.cA = c ? c[1] : ''; }
   return { games, elo, eloModel: m, state: S };
 }
 
@@ -138,6 +142,8 @@ class Model {
     return est.map(s => ({ id: s.id, share: 5 * s.t / tot }));
   }
   /* the goalie who played most of the game */
+  /* the side's starting goalie: the one its call was frozen on, else the box files' mark (the first of its goalies to make a save), else the one who played most */
+  static starterOf(box, team, called) { if (called) return called; const s = box.goalies.find(g => g.team === team && g.st); return s ? s.id : Model.goalieOf(box, team); }
   static goalieOf(box, team) { const gs = box.goalies.filter(g => g.team === team).sort((a, b) => b.toi - a.toi); return gs[0] ? gs[0].id : null; }
   /* expected goals each side, from strengths */
   means(H, A, neutral) {
@@ -150,7 +156,9 @@ class Model {
     const { lh, la, sh, sa } = this.means(H, A, g.neutral);
     const G = goals(lh + la, lh - la, eloDiff, model.pull);
     const pG = homeByGoals(G), pE = expected(eloDiff);
-    return { lh, la, sh, sa, pHome: (1 - this.p.blend) * pG + this.p.blend * pE, pGoals: pG, mu: lh - la, total: lh + la, tie: G.tie };
+    /* lh0, la0 (nhl v51): the same expected goals with no goalie in either net, the matchup of the skaters alone; gh, ga the goalies' ratings */
+    return { lh, la, sh, sa, pHome: (1 - this.p.blend) * pG + this.p.blend * pE, pGoals: pG, mu: lh - la, total: lh + la, tie: G.tie,
+      lh0: Math.max(0.5, sh * LEAGUE.conv + (g.neutral ? 0 : this.p.hfa)), la0: Math.max(0.5, sa * LEAGUE.conv), gh: H.gk, ga: A.gk };
   }
   /* rate a finished game: the surprise on each side moves who was on the ice */
   play(box, view) {
@@ -196,7 +204,9 @@ function replay(P, games, elo, mode, collect) {
     else { hs = m.projectedShares(g, g.home); as = m.projectedShares(g, g.away); hg = Model.goalieOf(g, g.home); ag = Model.goalieOf(g, g.away); }
     const e = elo[g.id]; const view = m.predict(g, hs, as, hg, ag, e ? e.diff : 0);
     /* id, sh, sa, lh, la: the pre-game view's expected shots and goals each side, which props.js reads (never the score's) */
-    if (collect) recs.push({ id: g.id, season: g.season, pHome: view.pHome, pElo: e ? e.pHome : 0.5, mu: view.mu, total: view.total, margin: g.hs - g.as, tot: g.hs + g.as, win: g.hs > g.as ? 1 : 0, sh: view.sh, sa: view.sa, lh: view.lh, la: view.la });
+    if (collect) recs.push({ id: g.id, season: g.season, pHome: view.pHome, pElo: e ? e.pHome : 0.5, mu: view.mu, total: view.total, margin: g.hs - g.as, tot: g.hs + g.as, win: g.hs > g.as ? 1 : 0, sh: view.sh, sa: view.sa, lh: view.lh, la: view.la,
+      /* nhl v51: the skaters' matchup with no goalie, and each side's real starter's rating before the game (Model X's goalie Elo) */
+      lh0: view.lh0, la0: view.la0, gsh: m.strength([], Model.starterOf(g, g.home, g.cH)).gk, gsa: m.strength([], Model.starterOf(g, g.away, g.cA)).gk });
     /* the update always uses what actually happened */
     const real = mode === 'actual' ? view : m.predict(g, Model.actualShares(g, g.home), Model.actualShares(g, g.away), Model.goalieOf(g, g.home), Model.goalieOf(g, g.away), e ? e.diff : 0);
     m.play(g, real);
@@ -409,7 +419,7 @@ function main() {
       /* `inj`: the injury report this lineup was built on, so the page and the smoke can hold it to that report */
       /* sh, sa, lh, la: each side's expected shots on goal and goals, which props.js reads for its projections */
       upcoming[g.id] = { pHome: +v.pHome.toFixed(4), pGoals: +v.pGoals.toFixed(4), mu: +v.mu.toFixed(2), total: +v.total.toFixed(2), tie: +v.tie.toFixed(3), diff: +diff.toFixed(2),
-        sh: +v.sh.toFixed(2), sa: +v.sa.toFixed(2), lh: +v.lh.toFixed(3), la: +v.la.toFixed(3),
+        sh: +v.sh.toFixed(2), sa: +v.sa.toFixed(2), lh: +v.lh.toFixed(3), la: +v.la.toFixed(3), lh0: +v.lh0.toFixed(3), la0: +v.la0.toFixed(3), gh: +v.gh.toFixed(3), ga: +v.ga.toFixed(3),
         home: th._side(ch), away: ta._side(ca), inj: injuries.pulled || null };
     }
     for (const t of Object.values(teams)) { delete t._shares; delete t._side; }
@@ -427,7 +437,7 @@ function main() {
   const out = { params: P, league: { shots: +LEAGUE.shots.toFixed(2), conv: +LEAGUE.conv.toFixed(4) }, report, asOf: games[games.length - 1].date, season: last, games: games.length, players, teams, upcoming,
     /* `pre` (nhl v45): every boxed final's chance on the lineup known before it (each club's previous game, its goalie in net then),
        which Model X reads (tools/models.js): a note beside the ratings, read by no call of this file's */
-    pre: lastR.recs.map(r => [String(r.id), +r.pHome.toFixed(4), +r.lh.toFixed(3), +r.la.toFixed(3)]),   // nhl v48: each side's expected goals, its attack against the other's defence and goalie (Model X's matchups)
+    pre: lastR.recs.map(r => [String(r.id), +r.pHome.toFixed(4), +r.lh.toFixed(3), +r.la.toFixed(3), +r.lh0.toFixed(3), +r.la0.toFixed(3), +r.gsh.toFixed(3), +r.gsa.toFixed(3)]),   // nhl v48: each side's expected goals, its attack against the other's defence and goalie (Model X's matchups); nhl v51: then the same with no goalie, and each side's starter's rating (Model X's goalie Elo)
     injuries: injMeta, starters: stMeta, generated: prev ? prev.generated : null };
   const same = prev && JSON.stringify(Object.assign({}, prev, { generated: null })) === JSON.stringify(Object.assign({}, out, { generated: null }));
   out.generated = same ? prev.generated : new Date().toISOString().slice(0, 16) + 'Z';

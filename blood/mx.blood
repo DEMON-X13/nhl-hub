@@ -48,7 +48,7 @@ priv fn mx_nums(c: std.json.Cursor) -> Vec<f64> {
 
 /// A game: its season, the result, the Elo's log-odds, the matchups (the player model's log(lh / la) on the lineup known before it, `pl`), the two clubs and each club's six numbers (a NaN where there is none);
 /// `has` whether MoneyPuck had the club's row at all.
-pub struct MxG { season: f64, win: f64, elo: f64, pl: f64, mk: f64, h: u64, a: u64, hv: Vec<f64>, av: Vec<f64>, hhas: bool, ahas: bool }
+pub struct MxG { season: f64, win: f64, elo: f64, pl: f64, mk: f64, h: u64, a: u64, hv: Vec<f64>, av: Vec<f64>, hhas: bool, ahas: bool, gk: f64 }
 
 // a club's row: its six numbers (a NaN where MoneyPuck had none), then 1 where the row is there at all, else 0
 priv fn mx_row(c: std.json.Cursor) -> Vec<f64> {
@@ -74,7 +74,7 @@ priv fn mx_opt(r: std.json.Cursor, i: u64) -> f64 {
     c.as_f64() ?? mx_nan()
 }
 
-/// The rows of inputs before each game (flat, 9 a row: 1, the Elo's log-odds, the six gaps, the matchups), on averages of weight a and carry c.
+/// The rows of inputs before each game (flat, 10 a row: 1, the Elo's log-odds, the six gaps, the matchups, the goalies (nhl v51)), on averages of weight a and carry c.
 priv fn mx_features(gs: Vec<MxG>, nt: u64, a: f64, c: f64) -> Vec<f64> {
     let lg: Vec<f64> = [0.0, 0.9, 0.0, 0.0, 0.0, 0.5]
     let t: Vec<f64> = Vec.filled(nt * 6, 0.0)
@@ -94,6 +94,7 @@ priv fn mx_features(gs: Vec<MxG>, nt: u64, a: f64, c: f64) -> Vec<f64> {
         out.push(g.elo)
         for q in 0..6 { out.push(t[g.h * 6 + q] - t[g.a * 6 + q]) }
         out.push(g.pl)
+        out.push(g.gk)
         if g.hhas { for q in 0..6 { if !std.f64.is_nan(g.hv[q]) { t[g.h * 6 + q] += a * (g.hv[q] - t[g.h * 6 + q]) } } }
         if g.ahas { for q in 0..6 { if !std.f64.is_nan(g.av[q]) { t[g.a * 6 + q] += a * (g.av[q] - t[g.a * 6 + q]) } } }
     }
@@ -122,7 +123,7 @@ priv fn mx_solve(mut m: Vec<f64>, k: u64) -> Vec<f64> {
 /// The ridge fit on the rows chosen (`rows`, indices into the flat X) on the columns chosen (`cols`, the intercept's 0 first) and the
 /// weights on the raw columns, 0 on a column left out.
 priv fn mx_ridge(x: Vec<f64>, y: Vec<f64>, rows: Vec<u64>, l2: f64, cols: Vec<u64>) -> Vec<f64> {
-    let st: u64 = 9
+    let st: u64 = 10
     let k = cols.len()
     let n = rows.len()
     let nf = n.to_f64()
@@ -169,7 +170,7 @@ priv fn mx_ridge(x: Vec<f64>, y: Vec<f64>, rows: Vec<u64>, l2: f64, cols: Vec<u6
 /// nhl v50: the fit with no input counting backwards, as fitNN: every input's weight 0 or more, the most negative one left out and the
 /// rest fitted again until none is below 0.
 priv fn mx_nn(x: Vec<f64>, y: Vec<f64>, rows: Vec<u64>, l2: f64) -> Vec<f64> {
-    let free: Vec<u64> = [1, 2, 3, 4, 5, 6, 7, 8]
+    let free: Vec<u64> = [1, 2, 3, 4, 5, 6, 7, 8, 9]
     loop {
         let cols: Vec<u64> = [0]
         for j in free { cols.push(j) }
@@ -211,7 +212,7 @@ pub fn mx_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.C
         let ahas = av[6] == 1.0
         if h + 1 > nt { nt = h + 1 }
         if a + 1 > nt { nt = a + 1 }
-        gs.push(MxG { season: mx_cell(r, 0), win: mx_cell(r, 1), elo: mx_cell(r, 2), pl: mx_cell(r, 7), mk: mx_opt(r, 8), h, a, hv, av, hhas, ahas })
+        gs.push(MxG { season: mx_cell(r, 0), win: mx_cell(r, 1), elo: mx_cell(r, 2), pl: mx_cell(r, 7), mk: mx_opt(r, 8), gk: mx_cell(r, 9), h, a, hv, av, hhas, ahas })
     }
     let y: Vec<f64> = []
     for g in gs { y.push(g.win) }
@@ -233,7 +234,7 @@ pub fn mx_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.C
                     for i in 0..gs.len() {
                         if i.to_f64() < upto_f && gs[i].season == s && !std.f64.is_nan(gs[i].mk) {
                             let z: f64 = 0.0
-                            for j in 0..9 { z += w[j] * x[i * 9 + j] }
+                            for j in 0..10 { z += w[j] * x[i * 10 + j] }
                             if (z >= 0.0) == (y[i] == 1.0) { won += 1.0 }
                         }
                     }

@@ -1448,7 +1448,7 @@ ul.gs-mm li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;
 </div>
 <script>
 'use strict';
-const APP_BUILD = 'nhl v50 · 2027-01-02';
+const APP_BUILD = 'nhl v51 · 2027-01-02';
 const STATE_URL = 'state.json';
 const ESPN_SB = 'https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/scoreboard';
 const KEY = 'nhl_v1';
@@ -5414,7 +5414,7 @@ function ppAdd(key) {
    the sides the call took). #record and a stored `record` tab open it */
 const PK_MODELS = [
   { id: 'call', name: 'The call', sub: "the site's own pick: the game model, the market with shot volume, luck and the schedule", c: 'var(--m-call)' },
-  { id: 'mx', key: 'mx', name: 'Model X', sub: 'no market in it: the club ratings with goals saved above expected, save percentage, 5-on-5 goal differential, expected goals, special teams and shot attempts share (MoneyPuck), and the player ratings\' matchups against the other lineup, its weights tuned on this season\'s finals through Dec 31, none counting against the better club; compared here only, it makes no pick of the site\'s', c: 'var(--m-mx)' },
+  { id: 'mx', key: 'mx', name: 'Model X', sub: 'no market in it: the club ratings with goals saved above expected, save percentage, 5-on-5 goal differential, expected goals, special teams and shot attempts share (MoneyPuck), the player ratings\' matchups against the other lineup and the two starting goalies\' ratings, its weights tuned on this season\'s finals through Dec 31, none counting against the better club; compared here only, it makes no pick of the site\'s', c: 'var(--m-mx)' },
 ];
 const PK_KEY = Object.fromEntries(PK_MODELS.filter(m => m.key).map(m => [m.id, m.key]));
 /* one of the NFL's three on a game: the call frozen with the game's own, else its backtest (a final before the models existed) */

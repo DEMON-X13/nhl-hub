@@ -21,11 +21,13 @@ pub struct Game {
     neutral: bool
     skaters: Vec<Sk>
     goalies: Vec<Gk>
+    c_h: str
+    c_a: str
 }
 @derive(Copy)
 pub struct Res { hs: f64, as_: f64, periods: f64, neutral: bool, season: i64 }
 pub struct EloG { id: str, season: i64, date: str, home: str, away: str, hs: f64, as_: f64, periods: f64, neutral: bool }
-pub struct SGame { id: str, state: str, date: str, start: str, home: str, away: str, neutral: bool, has_hs: bool, hs: f64, as_: f64, periods: f64 }
+pub struct SGame { id: str, state: str, date: str, start: str, home: str, away: str, neutral: bool, has_hs: bool, hs: f64, as_: f64, periods: f64, c_h: str, c_a: str }
 
 @derive(Copy)
 pub struct Lg { shots: f64, conv: f64, pull: f64 }
@@ -100,7 +102,7 @@ priv fn parse_box(line: str, res: Map<str, Res>) -> Option<Game> fails { std.jso
     while ga.next_elem()? is .Some(e) {
         gks.push(Gk { id: id_text(e, "id") ?? "", name: str_or(e, "name", ""), team: str_or(e, "team", ""), toi: num_or(e, "toi", 0.0), sa: num_or(e, "sa", 0.0), ga: num_or(e, "ga", 0.0), st: truthy(e, "st") })
     }
-    .Some(Game { id, season: r.season, date: str_or(c, "date", ""), home: str_or(c, "home", ""), away: str_or(c, "away", ""), hs: r.hs, as_: r.as_, periods: r.periods, neutral: r.neutral, skaters: sks, goalies: gks })
+    .Some(Game { id, season: r.season, date: str_or(c, "date", ""), home: str_or(c, "home", ""), away: str_or(c, "away", ""), hs: r.hs, as_: r.as_, periods: r.periods, neutral: r.neutral, skaters: sks, goalies: gks, c_h: "", c_a: "" })
 }
 
 priv fn reg_goals(g: Game, home: bool) -> f64 {
@@ -160,10 +162,23 @@ priv fn hist_rows(data: str) -> Vec<EloG> needs { std.sys.Fs } {
 }
 pub fn EloG.clone_row(g: EloG) -> EloG { EloG { id: g.id.clone(), season: g.season, date: g.date.clone(), home: g.home.clone(), away: g.away.clone(), hs: g.hs, as_: g.as_, periods: g.periods, neutral: g.neutral } }
 
+/// The goalie a game's call was frozen on (`pm.<side>.goalie.id`), "" with none (nhl v51).
+priv fn called_goalie(e: std.json.Cursor, side: str) -> str {
+    let pm = (e.opt_field("pm") ?? .None)
+    if pm is .Some(p) { if (p.kind() catch { _ => std.json.Kind.Null }) is .Object {
+        let s = (p.opt_field(side) ?? .None)
+        if s is .Some(q) { if (q.kind() catch { _ => std.json.Kind.Null }) is .Object {
+            let g = (q.opt_field("goalie") ?? .None)
+            if g is .Some(x) { if (x.kind() catch { _ => std.json.Kind.Null }) is .Object { return id_text(x, "id") ?? "" } }
+        } }
+    } }
+    ""
+}
+
 priv fn sgame_of(e: std.json.Cursor) -> SGame {
     let hs = opt_num(e, "hs")
     SGame { id: id_text(e, "id") ?? "", state: str_or(e, "state", ""), date: str_or(e, "date", ""), start: str_or(e, "start", ""), home: str_or(e, "home", ""), away: str_or(e, "away", ""),
-        neutral: truthy(e, "neutral"), has_hs: hs is .Some(_), hs: hs ?? 0.0, as_: num_or(e, "as", 0.0), periods: num_or(e, "periods", 0.0) }
+        neutral: truthy(e, "neutral"), has_hs: hs is .Some(_), hs: hs ?? 0.0, as_: num_or(e, "as", 0.0), periods: num_or(e, "periods", 0.0), c_h: called_goalie(e, "home"), c_a: called_goalie(e, "away") }
 }
 
 /// The state: its season and games (players.js reads nothing else of it).
@@ -210,6 +225,12 @@ pub fn load_games(data: str, st: Option<State>, ep: EloP, pull: f64) -> Boxes ne
     let slots: Vec<Option<Game>> = []
     for g in move raw { slots.push(.Some(move g)) }
     for i in ord { if (slots.replace(i, .None) ?? .None) is .Some(g) { games.push(move g) } }
+    // nhl v51: the goalie each final's call was frozen on, which Model X's goalie Elo reads
+    if st is .Some(s) {
+        let cm: Map<str, u64> = Map.new()
+        for q in 0..s.games.len() { if s.games[q].state == "final" { cm.insert(s.games[q].id.clone(), q) } }
+        for i in 0..games.len() { if cm.lookup(games[i].id) is .Some(q) { games[i].c_h = s.games[q].c_h.clone(); games[i].c_a = s.games[q].c_a.clone() } }
+    }
     // the league's shots a game and goals a shot
     let shots: f64 = 0.0
     let gl: f64 = 0.0
@@ -274,10 +295,10 @@ pub struct Pl {
 @derive(Copy)
 pub struct Strength { o: f64, d: f64, gk: f64 }
 @derive(Copy)
-pub struct View { lh: f64, la: f64, sh: f64, sa: f64, p_home: f64, p_goals: f64, mu: f64, total: f64, tie: f64 }
+pub struct View { lh: f64, la: f64, sh: f64, sa: f64, p_home: f64, p_goals: f64, mu: f64, total: f64, tie: f64, lh0: f64, la0: f64, gh: f64, ga: f64 }
 pub struct Share { id: str, share: f64 }
 @derive(Copy)
-pub struct Rec { season: i64, p_home: f64, p_elo: f64, lh: f64, la: f64, mu: f64, total: f64, margin: f64, tot: f64, win: f64 }
+pub struct Rec { season: i64, p_home: f64, p_elo: f64, lh: f64, la: f64, mu: f64, total: f64, margin: f64, tot: f64, win: f64, lh0: f64, la0: f64, gsh: f64, gsa: f64 }
 
 pub struct Model {
     p: P
@@ -367,6 +388,13 @@ pub fn Model.projected_shares(m: Model, b: Game, team: str) -> Vec<Share> {
     out
 }
 
+/// The side's starting goalie: the box files' mark, else the goalie who played most (nhl v51).
+pub fn net_starter(b: Game, team: str, called: str) -> Option<str> {
+    if !called.is_empty() { return .Some(called.clone()) }
+    for gl in b.goalies { if gl.team == team && gl.st { return .Some(gl.id.clone()) } }
+    goalie_of(b, team)
+}
+
 /// The goalie who played most (the first of the most minutes, in the box's order).
 pub fn goalie_of(b: Game, team: str) -> Option<str> {
     let best: Option<u64> = .None
@@ -390,7 +418,10 @@ pub fn Model.predict(m: Model, neutral: bool, hs: Vec<Share>, as_: Vec<Share>, h
     let la = std.f64.max(0.5, sa * m.lg.conv - h.gk)
     let g = goals_home(lh + la, lh - la, elo_diff, m.lg.pull)
     let pe = expected(elo_diff)
-    View { lh, la, sh, sa, p_home: (1.0 - m.p.blend) * g.p_home + m.p.blend * pe, p_goals: g.p_home, mu: lh - la, total: lh + la, tie: g.tie }
+    // lh0, la0 (nhl v51): the same expected goals with no goalie in either net; gh, ga the goalies' ratings
+    let lh0 = std.f64.max(0.5, sh * m.lg.conv + (if neutral { 0.0 } else { m.p.hfa }))
+    let la0 = std.f64.max(0.5, sa * m.lg.conv)
+    View { lh, la, sh, sa, p_home: (1.0 - m.p.blend) * g.p_home + m.p.blend * pe, p_goals: g.p_home, mu: lh - la, total: lh + la, tie: g.tie, lh0, la0, gh: h.gk, ga: a.gk }
 }
 
 priv fn shots_for(b: Game, home: bool) -> f64 {
@@ -468,7 +499,7 @@ pub fn replay(p: P, lg: Lg, games: Vec<Game>, elo: Map<str, EloView>, mode: u64,
         let e = elo.lookup(g.id)
         let ed = if e is .Some(v) { v.diff } else { 0.0 }
         let pe = if e is .Some(v) { v.p_home } else { 0.5 }
-        let view = View { lh: 0.0, la: 0.0, sh: 0.0, sa: 0.0, p_home: 0.0, p_goals: 0.0, mu: 0.0, total: 0.0, tie: 0.0 }
+        let view = View { lh: 0.0, la: 0.0, sh: 0.0, sa: 0.0, p_home: 0.0, p_goals: 0.0, mu: 0.0, total: 0.0, tie: 0.0, lh0: 0.0, la0: 0.0, gh: 0.0, ga: 0.0 }
         if mode == 1 {
             view = m.predict(g.neutral, actual_shares(g, g.home), actual_shares(g, g.away), goalie_of(g, g.home), goalie_of(g, g.away), ed)
         } else if mode == 2 {
@@ -482,7 +513,7 @@ pub fn replay(p: P, lg: Lg, games: Vec<Game>, elo: Map<str, EloView>, mode: u64,
         } else {
             view = m.predict(g.neutral, m.projected_shares(g, g.home), m.projected_shares(g, g.away), goalie_of(g, g.home), goalie_of(g, g.away), ed)
         }
-        recs.push(Rec { season: g.season, p_home: view.p_home, p_elo: pe, lh: view.lh, la: view.la, mu: view.mu, total: view.total, margin: g.hs - g.as_, tot: g.hs + g.as_, win: if g.hs > g.as_ { 1.0 } else { 0.0 } })
+        recs.push(Rec { season: g.season, p_home: view.p_home, p_elo: pe, lh: view.lh, la: view.la, mu: view.mu, total: view.total, margin: g.hs - g.as_, tot: g.hs + g.as_, win: if g.hs > g.as_ { 1.0 } else { 0.0 }, lh0: view.lh0, la0: view.la0, gsh: m.strength([], net_starter(g, g.home, g.c_h)).gk, gsa: m.strength([], net_starter(g, g.away, g.c_a)).gk })
         let real = if mode == 1 { view } else { m.predict(g.neutral, actual_shares(g, g.home), actual_shares(g, g.away), goalie_of(g, g.home), goalie_of(g, g.away), ed) }
         m.play(g, gi, real)
     }
@@ -978,7 +1009,7 @@ pub fn lineups(mut m: Model, games: Vec<Game>, s: State, inj: Inj, st: Starters)
     }
     out
 }
-pub fn SGame.clone_g(g: SGame) -> SGame { SGame { id: g.id.clone(), state: g.state.clone(), date: g.date.clone(), start: g.start.clone(), home: g.home.clone(), away: g.away.clone(), neutral: g.neutral, has_hs: g.has_hs, hs: g.hs, as_: g.as_, periods: g.periods } }
+pub fn SGame.clone_g(g: SGame) -> SGame { SGame { id: g.id.clone(), state: g.state.clone(), date: g.date.clone(), start: g.start.clone(), home: g.home.clone(), away: g.away.clone(), neutral: g.neutral, has_hs: g.has_hs, hs: g.hs, as_: g.as_, periods: g.periods, c_h: g.c_h.clone(), c_a: g.c_a.clone() } }
 
 pub fn Model.side_json(m: Model, cl: Club, c: Option<Choice>) -> str {
     let gid: Option<str> = if c is .Some(x) { .Some(x.id.clone()) } else { .None }
@@ -1120,7 +1151,7 @@ pub fn players_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.
             let caid: Option<str> = if ca is .Some(x) { .Some(x.id.clone()) } else { .None }
             let v = m.predict(g.neutral, tn.clubs[hi].shares, tn.clubs[ai].shares, chid, caid, diff)
             uk.push(g.id.clone())
-            uv.push("${jstr(g.id)}:{\"pHome\":${fixed_num(v.p_home, 4)},\"pGoals\":${fixed_num(v.p_goals, 4)},\"mu\":${fixed_num(v.mu, 2)},\"total\":${fixed_num(v.total, 2)},\"tie\":${fixed_num(v.tie, 3)},\"diff\":${fixed_num(diff, 2)},\"sh\":${fixed_num(v.sh, 2)},\"sa\":${fixed_num(v.sa, 2)},\"lh\":${fixed_num(v.lh, 3)},\"la\":${fixed_num(v.la, 3)},\"home\":${m.side_json(tn.clubs[hi], ch)},\"away\":${m.side_json(tn.clubs[ai], ca)},\"inj\":${opt_json(inj_pulled)}}")
+            uv.push("${jstr(g.id)}:{\"pHome\":${fixed_num(v.p_home, 4)},\"pGoals\":${fixed_num(v.p_goals, 4)},\"mu\":${fixed_num(v.mu, 2)},\"total\":${fixed_num(v.total, 2)},\"tie\":${fixed_num(v.tie, 3)},\"diff\":${fixed_num(diff, 2)},\"sh\":${fixed_num(v.sh, 2)},\"sa\":${fixed_num(v.sa, 2)},\"lh\":${fixed_num(v.lh, 3)},\"la\":${fixed_num(v.la, 3)},\"lh0\":${fixed_num(v.lh0, 3)},\"la0\":${fixed_num(v.la0, 3)},\"gh\":${fixed_num(v.gh, 3)},\"ga\":${fixed_num(v.ga, 3)},\"home\":${m.side_json(tn.clubs[hi], ch)},\"away\":${m.side_json(tn.clubs[ai], ca)},\"inj\":${opt_json(inj_pulled)}}")
         }
         let uo: Vec<str> = []
         for i in js_order(uk) { uo.push(uv[i].clone()) }
@@ -1153,7 +1184,7 @@ pub fn players_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.
     }
     // `pre` (nhl v45): every boxed final's chance on the lineup known before it, the 'last' replay's, for Model X
     let pre_j: Vec<str> = []
-    for i in 0..rl.len() { pre_j.push("[${jstr(games[i].id)},${fixed_num(rl[i].p_home, 4)},${fixed_num(rl[i].lh, 3)},${fixed_num(rl[i].la, 3)}]") }
+    for i in 0..rl.len() { pre_j.push("[${jstr(games[i].id)},${fixed_num(rl[i].p_home, 4)},${fixed_num(rl[i].lh, 3)},${fixed_num(rl[i].la, 3)},${fixed_num(rl[i].lh0, 3)},${fixed_num(rl[i].la0, 3)},${fixed_num(rl[i].gsh, 3)},${fixed_num(rl[i].gsa, 3)}]") }
     let as_of = if games.is_empty() { "" } else { games[games.len() - 1].date.clone() }
     let body = "{\"params\":$params_raw,\"league\":{\"shots\":${fixed_num(bx.lg.shots, 2)},\"conv\":${fixed_num(bx.lg.conv, 4)}},\"report\":$report,\"asOf\":${jstr(as_of)},\"season\":$last,\"games\":${games.len()},\"players\":{${std.text.join(pj, ",")}},\"teams\":$teams_json,\"upcoming\":$upcoming_json,\"pre\":[${std.text.join(pre_j, ",")}],\"injuries\":$inj_meta,\"starters\":$st_meta,\"generated\":"
     // the same file but for `generated`: left as it is

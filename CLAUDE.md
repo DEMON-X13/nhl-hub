@@ -1399,6 +1399,17 @@ and DraftKings.
   `vx` 9f9e5eadb86e, a 0.2, carry 0.15, ridge 0.003: the team Elo 51%, the matchups 19%, the shot attempts share 18%, expected goals
   12%, the other four 0. On the 634 finals through 31 December with a line: 382-252 against DraftKings' 389-245. v49's weights
   (392-242, `vx` 6f6f371513ff) are in PR 59's data/models.json.
+  **The goalies on a weight of their own since nhl v51** (2 January 2027, the owner's "sure" to testing goalie Elo apart, then "yes"):
+  `x_gk`, the two starting goalies' ratings (players.js's `gk`) home less away, and `x_mu` the skaters' matchup with no goalie in
+  either net. The matchups had carried a goalie, but on a final it was the one who played most in each club's previous game, another
+  than the night's starter on 53% of sides. A final's goalie is now the one its call was frozen on (`pm.<side>.goalie`, what was
+  known before the puck drop: the real starter on 1,160 of this season's 1,290 sides), else the box files' mark (`st`, seasons
+  before the calls carried one), else the goalie who played most; a game to come's is DailyFaceoff's or the model's choice, as its
+  call's. players.json's `pre` is `[id, pHome, lh, la, lh0, la0, gh, ga]` and each `upcoming` gains `lh0`, `la0`, `gh`, `ga` (Blood's
+  `nhl players` byte for byte; `mx_nn` on 10 columns). `vx` df04149e0dbe, a 0.2, carry 0.5, ridge 0.1: the team Elo 32%, the
+  matchups 21%, expected goals 17%, the shot attempts share 17%, the goalies 12%, special teams 1%, the other three 0. On the 634
+  finals through 31 December with a line: 383-251 against DraftKings' 389-245 (v50's 382-252). The previous game's goalie given a
+  weight of its own came out at 0: the gain is the right goalie.
   None of its stats added to the call's model over the line (tested on the same seasons: research/model-x in the project's files).
 - **The call** carries it as `models.mx = { v, pHome }`, frozen with the rest; a final from before it gained its chance once from the
   model's replay (what was known before its puck drop), the smoke's frozen-call check letting only that through. THE GAME MODEL holds
